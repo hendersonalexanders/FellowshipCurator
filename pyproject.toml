@@ -1,0 +1,61 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fellowship-curator"
+version = "0.1.0"
+description = "Collect events from modular scrapers, review them, and export a Google Calendar-importable .ics file."
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "PySide6>=6.11",
+    "httpx>=0.28",
+    "selectolax>=0.4",
+    "dateparser>=1.4",
+    "icalendar>=7.0",
+    "platformdirs>=4.4",
+    "tzdata",  # zoneinfo has no system tz database on Windows
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.0",
+    "pytest-qt>=4.5",
+    "ruff>=0.16",
+    "mypy>=2.0",
+    "pyinstaller>=6.22",
+]
+
+[project.scripts]
+fellowship-curator = "fellowship_curator.app:main"
+
+# Third-party integrations register here:
+# [project.entry-points."fellowship_curator.integrations"]
+# my_source = "my_package.module:MyIntegration"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fellowship_curator"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/fellowship_curator/ui/*" = ["RUF001"]  # en dashes and ellipses in user-facing text
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["dateparser.*", "selectolax.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+qt_api = "pyside6"

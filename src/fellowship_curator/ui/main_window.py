@@ -1,0 +1,143 @@
+"""Top-level window: Review Queue | Accepted | Integrations, plus a log panel."""
+
+import logging
+import sys
+
+from PySide6.QtCore import QObject, Qt, QUrl, Signal
+from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QKeySequence
+from PySide6.QtWidgets import (
+    QDockWidget,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QTabWidget,
+)
+
+from fellowship_curator import APP_NAME, __version__
+from fellowship_curator.paths import data_dir
+from fellowship_curator.repository import Repository
+from fellowship_curator.runner import RunService
+from fellowship_curator.ui.accepted_view import AcceptedView
+from fellowship_curator.ui.integrations_view import IntegrationsView
+from fellowship_curator.ui.queue_view import QueueView
+
+
+class _LogSignal(QObject):
+    record = Signal(str)
+
+
+class _LogBridge(logging.Handler):
+    """Forwards log records (from any thread) to the UI thread via a queued signal."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.INFO)
+        self.signal = _LogSignal()
+        self.setFormatter(
+            logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s", "%H:%M:%S")
+        )
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.signal.record.emit(self.format(record))
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, repo: Repository, service: RunService) -> None:
+        super().__init__()
+        self.setWindowTitle(APP_NAME)
+        self.resize(1200, 750)
+
+        names = {iid: cls.display_name for iid, cls in service.registry.items()}
+        self.queue_view = QueueView(repo, names)
+        self.accepted_view = AcceptedView(repo)
+        self.integrations_view = IntegrationsView(service)
+
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.queue_view, "")
+        self.tabs.addTab(self.accepted_view, "")
+        self.tabs.addTab(self.integrations_view, "Integrations")
+        self.setCentralWidget(self.tabs)
+
+        for view in (self.queue_view, self.accepted_view, self.integrations_view):
+            view.changed.connect(self.refresh)
+        for view in (self.accepted_view, self.integrations_view):
+            view.status_message.connect(self._status)
+
+        self._build_log_dock()
+        self._build_menu()
+        self.refresh()
+        self.integrations_view.refresh()
+
+    def _build_log_dock(self) -> None:
+        self.log_view = QPlainTextEdit()
+        self.log_view.setReadOnly(True)
+        self.log_view.setMaximumBlockCount(2000)
+        dock = QDockWidget("Log", self)
+        dock.setObjectName("log")
+        dock.setWidget(self.log_view)
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, dock)
+        dock.hide()
+        self.log_dock = dock
+
+        self._log_bridge = _LogBridge()
+        self._log_bridge.signal.record.connect(self.log_view.appendPlainText)
+        logging.getLogger().addHandler(self._log_bridge)
+
+    def _build_menu(self) -> None:
+        file_menu = self.menuBar().addMenu("&File")
+        export = QAction("&Export .ics…", self)
+        export.setShortcut(QKeySequence("Ctrl+E"))
+        export.triggered.connect(self.accepted_view.export)
+        open_data = QAction("Open data folder", self)
+        open_data.triggered.connect(
+            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(data_dir())))
+        )
+        quit_action = QAction("&Quit", self)
+        quit_action.setShortcut(QKeySequence.StandardKey.Quit)
+        quit_action.triggered.connect(self.close)
+        file_menu.addActions([export, open_data])
+        file_menu.addSeparator()
+        file_menu.addAction(quit_action)
+
+        view_menu = self.menuBar().addMenu("&View")
+        view_menu.addAction(self.log_dock.toggleViewAction())
+
+        help_menu = self.menuBar().addMenu("&Help")
+        about = QAction(f"About {APP_NAME}", self)
+        about.triggered.connect(
+            lambda: QMessageBox.about(self, APP_NAME, f"{APP_NAME} {__version__}")
+        )
+        help_menu.addAction(about)
+
+    def bring_to_front(self) -> None:
+        """Surface the window once at launch without pinning it above other apps."""
+        self.raise_()
+        self.activateWindow()
+        if sys.platform == "win32":
+            # Windows focus-stealing prevention ignores raise_() for apps started from a
+            # terminal, so the window can open behind others. Toggling TOPMOST on and back
+            # off moves it to the top of the z-order; afterwards it stacks normally.
+            import ctypes
+
+            user32 = ctypes.windll.user32
+            hwnd = int(self.winId())
+            hwnd_topmost, hwnd_notopmost = -1, -2
+            flags = 0x0001 | 0x0002 | 0x0040  # SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW
+            user32.SetWindowPos(hwnd, hwnd_topmost, 0, 0, 0, 0, flags)
+            user32.SetWindowPos(hwnd, hwnd_notopmost, 0, 0, 0, 0, flags)
+            user32.SetForegroundWindow(hwnd)
+
+    def refresh(self) -> None:
+        self.queue_view.refresh()
+        self.accepted_view.refresh()
+        self.tabs.setTabText(0, f"Review Queue ({self.queue_view.count()})")
+        self.tabs.setTabText(1, f"Accepted ({self.accepted_view.count()})")
+
+    def _status(self, message: str) -> None:
+        self.statusBar().showMessage(message, 10_000)
+        logging.getLogger(__name__).info(message)
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self.integrations_view.is_running():
+            self.integrations_view.cancel_and_wait()
+        logging.getLogger().removeHandler(self._log_bridge)
+        super().closeEvent(event)
