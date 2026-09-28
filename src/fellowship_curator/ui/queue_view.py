@@ -5,7 +5,6 @@ from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QPushButton,
     QSplitter,
@@ -18,7 +17,7 @@ from PySide6.QtWidgets import (
 from fellowship_curator.models import ChangeKind, QueueItem
 from fellowship_curator.repository import Repository
 from fellowship_curator.ui.format import detail_html, format_cost, format_when
-from fellowship_curator.ui.style import style_table
+from fellowship_curator.ui.style import size_columns, style_table
 from fellowship_curator.ui.table_model import RecordTableModel
 
 _UPDATED_BG = QColor(255, 179, 0, 55)  # translucent amber: readable in light and dark themes
@@ -46,8 +45,7 @@ class QueueView(QWidget):
         self.table.setModel(self.model)
         style_table(self.table)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        size_columns(self.table, stretch=2, widths={3: 190, 4: 210})  # Title; Cost, Source
         self.table.selectionModel().selectionChanged.connect(self._show_detail)
 
         self.detail = QTextBrowser()
@@ -80,8 +78,9 @@ class QueueView(QWidget):
         self._splitter = splitter = QSplitter()
         splitter.addWidget(self.table)
         splitter.addWidget(right)
-        splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 2)
+        splitter.setStretchFactor(0, 2)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([2000, 1000])  # proportions; Qt scales them to the real width
 
         self.empty_label = QLabel(
             "Nothing to review. Run integrations from the Integrations tab."

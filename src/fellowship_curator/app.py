@@ -3,6 +3,7 @@
 import logging
 import os
 import sys
+from logging.handlers import RotatingFileHandler
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
@@ -17,12 +18,26 @@ SMOKE_TEST_ENV = "FELLOWSHIP_SMOKE_TEST"
 SMOKE_TEST_NO_INTEGRATIONS = 3
 
 
-def main() -> int:
+def _configure_logging(to_file: bool) -> None:
+    handlers: list[logging.Handler] = []
+    if sys.stderr is not None:  # None under pythonw / the packaged app
+        handlers.append(logging.StreamHandler())
+    if to_file:
+        log_file = paths.log_path()
+        handlers.append(
+            RotatingFileHandler(log_file, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
+        )
     logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=handlers,
     )
+
+
+def main() -> int:
     # Smoke test (used to check packaged builds): start up against an in-memory DB, then quit.
     smoke_test = os.environ.get(SMOKE_TEST_ENV) == "1"
+    _configure_logging(to_file=not smoke_test)
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(__version__)

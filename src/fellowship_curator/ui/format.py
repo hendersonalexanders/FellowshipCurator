@@ -1,10 +1,26 @@
 """Human-readable formatting shared by the views."""
 
+import re
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from html import escape
 
 from fellowship_curator.models import ScrapedEvent
+
+_URL = re.compile(r"https?://[^\s<>\"']+[^\s<>\"'.,;:!?)]")
+
+
+def rich_text(text: str) -> str:
+    """Escape for HTML, turn URLs into links, and keep line breaks."""
+    parts: list[str] = []
+    last = 0
+    for m in _URL.finditer(text):
+        parts.append(escape(text[last : m.start()]))
+        url = escape(m.group())
+        parts.append(f"<a href='{url}'>{url}</a>")
+        last = m.end()
+    parts.append(escape(text[last:]))
+    return "".join(parts).replace("\n", "<br>")
 
 
 def _time(dt: datetime) -> str:
@@ -50,11 +66,11 @@ def detail_html(event: ScrapedEvent, baseline: ScrapedEvent | None = None) -> st
         if baseline is not None and (old := get(baseline)) != new:
             cell = (
                 f"<span style='color:#d9534f;text-decoration:line-through'>{escape(old) or '∅'}"
-                f"</span><br><span style='color:#3fa34d'><b>{escape(new) or '∅'}</b></span>"
+                f"</span><br><span style='color:#3fa34d'><b>{rich_text(new) or '∅'}</b></span>"
             )
             label_html = f"<b>{label}</b> <small>(changed)</small>"
         else:
-            cell = escape(new) or "<i>—</i>"
+            cell = rich_text(new) or "<i>—</i>"
             label_html = label
         rows.append(
             f"<tr><td valign='top' style='padding:4px 12px 4px 0;white-space:nowrap'>"

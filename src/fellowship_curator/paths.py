@@ -17,5 +17,11 @@ def db_path() -> Path:
     return data_dir() / "curator.sqlite3"
 
 
+def log_path() -> Path:
+    path = data_dir() / "logs"
+    path.mkdir(exist_ok=True)
+    return path / "fellowship-curator.log"
+
+
 def default_export_dir() -> Path:
     return Path(user_documents_dir())

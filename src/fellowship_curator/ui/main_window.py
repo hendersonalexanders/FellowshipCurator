@@ -3,8 +3,8 @@
 import logging
 import sys
 
-from PySide6.QtCore import QObject, Qt, QUrl, Signal
-from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QKeySequence
+from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QDockWidget,
     QMainWindow,
@@ -44,7 +44,7 @@ class MainWindow(QMainWindow):
     def __init__(self, repo: Repository, service: RunService) -> None:
         super().__init__()
         self.setWindowTitle(APP_NAME)
-        self.resize(1200, 750)
+        self._set_default_geometry(1600, 900)
 
         names = {iid: cls.display_name for iid, cls in service.registry.items()}
         self.queue_view = QueueView(repo, names)
@@ -107,6 +107,22 @@ class MainWindow(QMainWindow):
             lambda: QMessageBox.about(self, APP_NAME, f"{APP_NAME} {__version__}")
         )
         help_menu.addAction(about)
+
+    def _set_default_geometry(self, width: int, height: int) -> None:
+        """Preferred size, shrunk to fit the screen (leaving a margin), centered."""
+        self.resize(width, height)
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is None:
+            return
+        available = screen.availableGeometry()
+        size = QSize(
+            min(width, int(available.width() * 0.95)),
+            min(height, int(available.height() * 0.9)),
+        )
+        self.resize(size)
+        frame = QRect(QPoint(0, 0), size)
+        frame.moveCenter(available.center())
+        self.move(frame.topLeft())
 
     def bring_to_front(self) -> None:
         """Surface the window once at launch without pinning it above other apps."""

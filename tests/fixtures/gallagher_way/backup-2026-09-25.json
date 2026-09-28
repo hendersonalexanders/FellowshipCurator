@@ -1,0 +1,455 @@
+{
+ "_comment": "Trimmed from https://www.gallagherway.com/data/backup.json (Sept 2026) for tests.",
+ "sys": {
+  "type": "Array"
+ },
+ "items": [
+  {
+   "sys": {
+    "id": "1RPOKmci4tffFOkXKBGrhl",
+    "type": "Entry",
+    "contentType": {
+     "sys": {
+      "type": "Link",
+      "linkType": "ContentType",
+      "id": "eventDetail"
+     }
+    }
+   },
+   "fields": {
+    "path": "toyota-movie-nights-hocus-pocus-2026",
+    "name": "Toyota Movie Nights: Hocus Pocus",
+    "featuredEventAdditionalText": "Free",
+    "categories": [
+     "Community Events"
+    ],
+    "shortDescription": "Outdoor Movie: Hocus Pocus",
+    "longDescription": "![2026_Hocus Pocus](//images.ctfassets.net/883h1yvu8sjm/1E8OXph1f33SPq5pyghwXn/176b069b9aba4f213e3b8a55cdc96b3a/FB_Cover_1920x1080__44_.png)\n\n# Experience Outdoor Movie Magic!\n\nOn select Wednesday and Thursday nights, visit Gallagher Way for a free outdoor movie and enjoy the fresh air as you take in family-friendly classics, nostalgic comedies and more. Gates open at 6 p.m. and the movie begins at 7 p.m. \n\nBring a blanket and watch the film for free on a first-come, first-served basis. Chairs cannot be placed on the turf. <a href=\"https://mlb.tickets.com/?agency=TPRK_GWAY_MPV&orgid=51571&pid=9797571#/event/9797571/ticketlist/\" target=\"_blank\">VIP tickets</a> and <a href=\"https://mlb.tickets.com/?agency=TPRK_GWAY_MPV&orgid=51571&pid=9797571#/event/9797571/ticketlist/\" target=\"_blank\">Premier Packages</a> are available to reserve seats and enjoy special treats like a bottle of wine, a charcuterie board, Garrett Popcorn and more!\n\nA specialty drink for *Hocus Pocus*, \"Sanderson Sisters' Spell\" (hot chocolate, toasted marshmallow, whipped cream, sprinkles), will be available for purchase at the drink pods, with the option to add Bacardi spiced rum to make it a cocktail.\n\n![2026_Hocus Pocus_Specialty Drink](//images.ctfassets.net/883h1yvu8sjm/2CxOXhQcZFnvuzTyijnPfD/536ea46bf1a9eb16075378b26114ff9d/DSC06135.JPG)\n\n### Full Toyota Movie Nights Lineup:\n- May 13: <a href=\"https://www.gallagherway.com/events/toyota-movie-nights-at-gallagher-way-how-to-train-your-dragon-2026/2026-05-13\" target=\"_blank\">How to Train Your Dragon (Live Action)</a>\n- May 27: <a href=\"https://www.gallagherway.com/events/toyota-movie-nights-at-gallagher-way-the-karate-kid-2026/2026-05-27\" target=\"_blank\">The Karate Kid (1984)</a>\n- June 10: <a href=\"https://www.gallagherway.com/events/toyota-movie-nights-at-gallagher-way-zootopia-2-2026/2026-06-10\" target=\"_blank\">Zootopia 2</a>\n- June 24: <a href=\"https://www.gallagherway.com/events/toyota-movie-nights-at-gallagher-way-cool-runnings-2026/2026-06-24\" target=\"_blank\">Cool Runnings</a>\n- July 8: <a href=\"https://www.gallagherway.com/events/toyota-movie-nights-at-gallagher-way-matilda-2026/2026-07-08\" target=\"_blank\">Matilda</a>\n- July 29: <a href=\"https://www.gallagherway.com/events/toyota-movie-nights-at-gallagher-way-black-panther-2026/2026-07-29\" target=\"_blank\">Black Panther</a>\n- August 12: <a href=\"https://www.gallagherway.com/events/toyota-movie-nights-at-gallagher-way-high-school-musical-2026/2026-08-12\" target=\"_blank\">High School Musical</a>\n- August 26: <a href=\"https://www.gallagherway.com/events/toyota-movie-nights-at-gallagher-way-happy-gilmore-2026/2026-08-26\" target=\"_blank\">Happy Gilmore</a>\n- September 9: <a href=\"https://www.gallagherway.com/events/toyota-movie-nights-at-gallagher-way-national-treasure-2026/2026-09-09\" target=\"_blank\">National Treasure</a>\n- September 30: <a href=\"https://www.gallagherway.com/events/toyota-movie-nights-at-gallagher-way-how-to-lose-a-guy-in-10-days-2026/2026-09-30\" target=\"_blank\">How to Lose a Guy in 10 Days</a>\n- October 8: <a href=\"https://www.gallagherway.com/events/toyota-movie-nights-halloweentown-2026/2026-10-08\" target=\"_blank\">Halloweentown</a>\n- October 21: <a href=\"https://www.gallagherway.com/events/toyota-movie-nights-hocus-pocus-2026/2026-10-21\" target=\"_blank\">Hocus Pocus</a>\n\nBeer, wine, non-alcoholic drinks, candy, popcorn, ice cream and other snacks are for sale at Gallagher Way concessions. No outside alcoholic beverages are permitted.\n\n### Outdoor Dining\n<a href=\"https://www.brickhousetavernchi.com/\" target=\"_blank\">Budweiser Brickhouse Tavern</a> will offer its full, classic American food menu for Toyota Movie Nights guests. Orders placed at our outdoor kiosk will be brought outside for you to enjoy. We look forward to seeing you there!\n\nQuestions? Please __<a href=\"https://www.gallagherway.com/additional-information/movies-at-the-gallagher-way-faqs\" target=\"_blank\">click here<a/>__ to review all of our FAQs.",
+    "eventDate": "2026-10-21",
+    "showInRecurringEvents": false,
+    "eventTime": {
+     "sys": {
+      "type": "Link",
+      "linkType": "Entry",
+      "id": "6OpN0fUMoVmIlUpz8yWS2s"
+     }
+    }
+   }
+  },
+  {
+   "sys": {
+    "id": "2ZthGVv7axS1mhpO2qZAFA",
+    "type": "Entry",
+    "contentType": {
+     "sys": {
+      "type": "Link",
+      "linkType": "ContentType",
+      "id": "eventDetail"
+     }
+    }
+   },
+   "fields": {
+    "path": "wingout-chicago-2026",
+    "name": "WingOut Chicago",
+    "featuredEventAdditionalText": "$",
+    "categories": [
+     "Community Events",
+     "Food & Drink"
+    ],
+    "shortDescription": "Try Chicago's Best Wings at WingOut!",
+    "longDescription": "![2026_WingOut Graphic](//images.ctfassets.net/883h1yvu8sjm/2RxgcQxYpHNCMYBJN9120x/0b381722c97a46c8552888dac204fb2c/WO-2026-Graphic-FBEventCover.png)\n\n# WingOut Returns\nWingOut Chicago is coming back on September 25 and 26 for the fourth year at Gallagher Way! Take in the sunshine and try all the flavors from Chicago’s top wing masters while you enjoy refreshing drinks and listen to live music. Grab your tickets now to reserve a spot while they're available!\n\nTickets are now available for purchase <a href=\"https://wingout.greencurtainevents.com/e/wingout-chicago-2026?utm_source=affiliate&utm_name=Gallagher-Way-Website&utm_campaign=Gallagher-Way-Website&utm_id=69dd62a58144457c988f01ba0a1e61ba\" target=\"_blank\">HERE</a> - don't wait to grab your tickets.\n\n## Saturday, September 26\n- 11:30 a.m. - 8:30 p.m.\n\n## Sunday, September 27\n- 11:30 a.m. - 7:30 p.m.\n\n## 2026 Vendors:\n- <a href=\"https://www.jakemelnicks.com/\" target=\"_blank\">Jake Melnick's Corner Tap</a>\n- <a href=\"https://www.instagram.com/ooohweeitis/\" target=\"_blank\">Chef Maurice / Oooh Wee</a>\n- <a href=\"https://parlaylincolnpark.com/\" target=\"_blank\">Parlay Lincoln Park</a>\n- <a href=\"https://www.basehitbbq.net/\" target=\"_blank\">Base Hit BBQ</a>\n- <a href=\"https://www.rizzosbarandinn.com/\" target=\"_blank\">Rizzo's</a>\n- <a href=\"https://www.playatkings.com/\" target=\"_blank\">Kings Dining</a>\n- <a href=\"https://newlinetavern.com/\" target=\"_blank\">New Line Tavern</a>\n- <a href=\"https://www.metrowingschicago.com/\" target=\"_blank\">Metro Wings</a>\n- <a href=\"https://www.whaddajerk.com/\" target=\"_blank\">Whadda Jerk</a>\n- <a href=\"https://www.thaijasminecatering.com/\" target=\"_blank\">Thai Jasmine Rice & Noodles</a>\n- <a href=\"https://www.hattieb.com/\" target=\"_blank\">Hattie B's</a>\n- <a href=\"https://yakzies.com/\" target=\"_blank\">Yak-Zies</a>\n- <a href=\"https://woodieschicago.com/\" target=\"_blank\">Woodie's Flat</a>\n- <a href=\"https://www.hangryschicago.com/\" target=\"_blank\">Hangry's</a>\n- <a href=\"https://www.thesmokedaddy.com/\" target=\"_blank\">Smoke Daddy</a>\n- <a href=\"https://www.bustoutschicago.com/\" target=\"_blank\">Bust Outs</a>\n- <a href=\"https://www.chknbox.com/\" target=\"_blank\">Chkn Box</a>\n- <a href=\"https://www.instagram.com/prime_tacoz/\" target=\"_blank\">Prime Tacos</a>\n- <a href=\"https://www.instagram.com/campeonchicago/\" target=\"_blank\">El Campeón</a>\n- <a href=\"https://www.churrofactory.com/\" target=\"_blank\">Xurro</a>\n\n## 2026 Flavor Lineup:\n\n- Dragon Dust\n- Lemon Pepper\n- Parmesan\n- Taffy Apple\n- Glazed Doughnut\n- FAFO\n- Smoky BBQ\n- Nashville\n- St. Louis Style Run\n- Apple Jerk\n- Blueberry Cobbler\n- Sweet & Smokyy\n- Garlic Buffalo\n- Classic Buffalo\n- Hot Honey\n- XXXX\n- Mole\n- Hennessy\n- Creole Italian\n- Strawberry Jerk\n- Sticky Sesame\n- Super Buffalo\n- Honey Sriracha\n- Base Hit Sauce\n- Fire Cracker Chili\n- Cajun Creole & Curry Rub\n- Louisiana\n- Vodka Sauce\n- Garlic Lemon Pepper Rub\n- Cajun\n- Truffle Garlic Parmesan\n- Jalapeno Pineapple BBQ\n- Ghost Pepper\n- Cracklin' Strawberry Heat\n- Smoky Chipotle BBQ\n- Jerk\n- Daddy's Little Reaper\n- Hot Cheeto\n- Buffalo Tequila Lime\n- Thai Chili\n- Sweet & Sticky\n- Spicy BBQ\n- Korean\n- Tang ZQ\n- Gold\n\n## Ticket Options\n\nGeneral Admission:\n- Entry to selected session\n- Access to dozens of wing vendors (pay-as-you-go), cash bar, competitions, and live music entertainment\n\nVIP Experience:\n- Early entry and festival exclusivity\n- All you-can-eat wings and inclusive sponsored drink package\n- Extended access to general festival grounds post-VIP session\n\nVIP + Balcony Experience:\n- Everything in the VIP Experience package, PLUS\n- Exclusive 2nd floor balcony & lounge access\n- Additional snacks, seating, and restroom access\n- Extended drink package until 3:30 p.m.\n\n*Ticket options, including VIP/Early Access are available. Be sure to get your ticket ahead of time — day-of walk-up entry not guaranteed!*",
+    "eventDate": "2026-09-26",
+    "showInRecurringEvents": true,
+    "recurringDates": [
+     "09-26-2026",
+     "09-27-2026"
+    ]
+   }
+  },
+  {
+   "sys": {
+    "id": "4sWudghzfneoUkRAvmq8jg",
+    "type": "Entry",
+    "contentType": {
+     "sys": {
+      "type": "Link",
+      "linkType": "ContentType",
+      "id": "eventDetail"
+     }
+    }
+   },
+   "fields": {
+    "path": "yoga-2026",
+    "name": "Yoga",
+    "featuredEventAdditionalText": "Free",
+    "categories": [
+     "Community Events"
+    ],
+    "shortDescription": "Morning All-Levels Yoga Classes",
+    "longDescription": "![2026_Yoga](//images.ctfassets.net/883h1yvu8sjm/7qlDbufhIspaLCQhGlBpW8/4a3a3f0533e525c5c89348e8333300d8/Yoga_FB_Cover_1920x1080__1_.png)\n\n# Free yoga classes at Gallagher Way all summer long!\nFlow with local studio <a href=\"https://www.5keysyoga.com/\" target=\"_blank\"> Five Keys Yoga</a> Tuesday and Thursday mornings from 7 to 8 a.m. Start your day off right with breath, music and an energizing yoga flow. All levels are welcome! \n\nA few things to know:\n- All participants must fill out a <a href=\"https://gallagherway.com/fitness\" target=\"_blank\">fitness waiver</a> in advance through the website or on site. You only have to fill it out once and it's good all summer, for any class! \n- Bring your own yoga mat and water. Sweat towel optional. Wear comfortable clothing that you can move in.  \n- Please arrive early to allow time to check in and set up. \n- In the case of inclement weather, check the Gallagher Way <a href=\"\nhttps://www.facebook.com/GallagherWayChi\" target=\"_blank\">Facebook</a> and <a href=\"https://www.instagram.com/gallagherwaychi/\" target=\"_blank\">Instagram</a> for updates. \n\n![FKYNew](//images.ctfassets.net/883h1yvu8sjm/1RFLexm28sJ03t8pgcwl5q/ab592c419731eea342a04c7736dda6d2/5KY_Logo.png?h=300&w=300)",
+    "eventDate": "2026-05-12",
+    "showInRecurringEvents": true,
+    "recurringDates": [
+     "05-12-2026",
+     "05-14-2026",
+     "05-19-2026",
+     "05-21-2026",
+     "05-26-2026",
+     "05-28-2026",
+     "06-04-2026",
+     "06-09-2026",
+     "06-11-2026",
+     "06-16-2026",
+     "06-18-2026",
+     "06-30-2026",
+     "07-02-2026",
+     "07-07-2026",
+     "07-09-2026",
+     "07-14-2026",
+     "07-16-2026",
+     "07-21-2026",
+     "07-23-2026",
+     "07-28-2026",
+     "07-30-2026",
+     "08-04-2026",
+     "08-06-2026",
+     "08-11-2026",
+     "08-13-2026",
+     "08-18-2026",
+     "08-20-2026",
+     "08-25-2026",
+     "08-27-2026",
+     "09-01-2026",
+     "09-08-2026",
+     "09-10-2026",
+     "09-15-2026",
+     "09-22-2026",
+     "09-24-2026",
+     "09-29-2026",
+     "10-01-2026",
+     "10-06-2026",
+     "10-08-2026",
+     "10-13-2026",
+     "10-15-2026"
+    ],
+    "eventTime": {
+     "sys": {
+      "type": "Link",
+      "linkType": "Entry",
+      "id": "395gfOowYKwLy8WzZzAR8f"
+     }
+    }
+   }
+  },
+  {
+   "sys": {
+    "id": "4GzA2YxxJ8kT6UvPiUjdCw",
+    "type": "Entry",
+    "contentType": {
+     "sys": {
+      "type": "Link",
+      "linkType": "ContentType",
+      "id": "eventDetail"
+     }
+    }
+   },
+   "fields": {
+    "path": "the-christkindlmarket-wrigleyville-2026",
+    "name": "Christkindlmarket Wrigleyville",
+    "categories": [
+     "Community Events",
+     "Food & Drink"
+    ],
+    "shortDescription": "Christkindlmarket Wrigleyville Is Back!",
+    "longDescription": "# Christkindlmarket Wrigleyville returns to Gallagher Way in 2026!\n\nStay tune for additional details to be announced! Check the <a href=\"https://www.christkindlmarket.com/wrigleyville/\" target=\"_blank\">Christkindlmarket Wrigleyville</a> website for more information.  ",
+    "eventDate": "2026-11-20",
+    "showInRecurringEvents": false,
+    "recurringDates": [
+     "11-20-2026",
+     "11-21-2026",
+     "11-22-2026",
+     "11-23-2026",
+     "11-24-2026",
+     "11-25-2026",
+     "11-26-2026",
+     "11-27-2026",
+     "11-28-2026",
+     "11-29-2026",
+     "11-30-2026",
+     "12-1-2026",
+     "12-2-2026",
+     "12-3-2026",
+     "12-4-2026",
+     "12-5-2026",
+     "12-6-2026",
+     "12-7-2026",
+     "12-8-2026",
+     "12-9-2026",
+     "12-10-2026",
+     "12-11-2026",
+     "12-12-2026",
+     "12-13-2026",
+     "12-14-2026",
+     "12-15-2026",
+     "12-16-2026",
+     "12-17-2026",
+     "12-18-2026",
+     "12-19-2026",
+     "12-20-2026",
+     "12-21-2026",
+     "12-22-2026",
+     "12-23-2026",
+     "12-24-2026",
+     "12-26-2026",
+     "12-27-2026",
+     "12-28-2026",
+     "12-29-2026",
+     "12-30-2026",
+     "12-31-2026"
+    ]
+   }
+  },
+  {
+   "sys": {
+    "id": "4heiqI1tZ7u7mBFh5vABGb",
+    "type": "Entry",
+    "contentType": {
+     "sys": {
+      "type": "Link",
+      "linkType": "ContentType",
+      "id": "eventDetail"
+     }
+    }
+   },
+   "fields": {
+    "path": "gallagher-way-will-be-closed-september-25-2026",
+    "name": "Gallagher Way will be closed September 25",
+    "categories": [
+     "Community Events"
+    ],
+    "shortDescription": "The park is closed to the general public",
+    "longDescription": "The Gallagher Way green space will be closed to the general public Friday, September 25 from 7 a.m. to 10 p.m. You may visit all of the stores and eateries around Gallagher Way as usual during this time.",
+    "eventDate": "2026-09-25",
+    "showInRecurringEvents": false,
+    "eventTime": {
+     "sys": {
+      "type": "Link",
+      "linkType": "Entry",
+      "id": "7v3RTRVvIe828LRTjT5FjX"
+     }
+    }
+   }
+  },
+  {
+   "sys": {
+    "id": "3Cs11OMGCfSeyIkU9He7Gg",
+    "type": "Entry",
+    "contentType": {
+     "sys": {
+      "type": "Link",
+      "linkType": "ContentType",
+      "id": "eventDetail"
+     }
+    }
+   },
+   "fields": {
+    "path": "mordecai-honeymoon-suite",
+    "name": "The Honeymoon Suite presented by Mordecai",
+    "featuredEventAdditionalText": "$",
+    "shortDescription": "Stop by Hush Money's Newest Popup ",
+    "longDescription": "# Hush Money Returns with another Epic seasonal popup!\n\nSlip into something more comfortable and join us in The Honeymoon Suite, Hush Money's newest pop-up bar that takes a playful poke at classic '70s motel décor (think: mirrors, neon, hearts) and tongue-in-cheek cocktails like \"Chocolate & Diamonds\" and \"Bubble Bath.\" Pose for a couple’s caricature or visit the resident palm or tarot readers. Check out Mordecai's [website](https://www.mordecaichicago.com/event/welcome-to-the-honeymoon-suite/) for the full menu, special event days and more information. \n\n__Book now before there is No Vacancy.__ Reservations for The Honeymoon Suite are now open! Only open Fridays and Saturdays, from 5 to 10 p.m., January 25 through March 2.\n\n<a href=\"https://www.exploretock.com/hushmoneymordecai/experience/457207/honeymoon-suite?date=2024-01-26&size=2&time=20%3A00/\" target=\"_blank\">![Reserve Now Email Button 150](//images.ctfassets.net/883h1yvu8sjm/6ye20eYB3DrkZsbL1Bk42T/2668e72e6fee8c7f96934afac1ea123b/Reserve_Now_Email_Button_150.png)</a>\n",
+    "eventDate": "2024-01-25",
+    "showInRecurringEvents": true,
+    "recurringDates": [
+     "01-25-2024",
+     "01-26-2024",
+     "01-27-2024",
+     "01-28-2024",
+     "01-29-2024",
+     "01-30-2024",
+     "01-31-2024",
+     "02-01-2024",
+     "02-02-2024",
+     "02-03-2024",
+     "02-10-2024",
+     "02-14-2024",
+     "02-15-2024",
+     "02-16-2024",
+     "02-17-2024",
+     "02-23-2024",
+     "02-24-24",
+     "03-01-2024",
+     "03-02-2024",
+     "02-09-2024"
+    ]
+   }
+  },
+  {
+   "sys": {
+    "id": "24WkFeTUVVRvjfusqzMm8t",
+    "type": "Entry",
+    "contentType": {
+     "sys": {
+      "type": "Link",
+      "linkType": "ContentType",
+      "id": "eventDetail"
+     }
+    }
+   },
+   "fields": {
+    "path": "teddy-bear-tea-2021-sold-out",
+    "name": "Teddy Bear Tea - SOLD OUT",
+    "eventBadgeText": "SOLD OUT",
+    "featuredEventAdditionalText": "Sold Out",
+    "categories": [
+     "Community Events",
+     "Food & Drink"
+    ],
+    "shortDescription": "Make time for Teddy Bear Tea at Hotel Zachary with your little one",
+    "longDescription": "# Enjoy Teddy Bear Tea at Hotel Zachary\nCreate new and warm winter memories with high tea for you, your little one and their best stuffed friend with Teddy Bear Tea at Hotel Zachary. On Sunday afternnons beginning November 28 through December 19, Hotel Zachary welcomes families to enjoy a festive tea service featuring Rare Tea Cellars. With seatings at 1 p.m. children can indulge in a pot of house-made hot chocolate, assorted tea sandwiches and delectable sweet treats before a special guest storyteller arrives. \n\n## Additional information\n\n- WHEN: Sundays, November 28 through December 19 with seatings from 2-3 p.m. \n- PRICING: Adult tea service is available for $55 per person and children ages two to 12 are $35\n- RESERVATIONS: Teddy Bear Tea is Sold Out\n\n### Hotel Zachary festivities\nHotel Zachary invites guests throughout the holiday season to cozy up near the \nfireplace and indulge in a variety of festive menu items, including a selection of Hot Toddy’s and complimentary Christkindlmarket mug refills, the perfect complement to Winterland at Gallagher Way with attractions including the Christkindlmarket, an ice rink, a stunning holiday tree and Santa’s workshop. \n",
+    "eventDate": "2021-11-28",
+    "showInRecurringEvents": true,
+    "recurringDates": [
+     "11/28/2021",
+     "12/5/2021",
+     "12/12/2021",
+     "12/19/2021"
+    ],
+    "eventTime": {
+     "sys": {
+      "type": "Link",
+      "linkType": "Entry",
+      "id": "2ynApvUKla7hGVKL51QhSq"
+     }
+    }
+   }
+  },
+  {
+   "sys": {
+    "id": "62PKiuKjlaJRYNnYUHMlDC",
+    "type": "Entry",
+    "contentType": {
+     "sys": {
+      "type": "Link",
+      "linkType": "ContentType",
+      "id": "eventDetail"
+     }
+    }
+   },
+   "fields": {
+    "path": "football-at-gallagher-way-presented-by-bud-light",
+    "name": "CANCELED",
+    "eventBadgeText": "Canceled",
+    "shortDescription": "Canceled due to inclement weather. Enjoy the games at Budweiser Brickhouse Tavern instead!",
+    "longDescription": "# CANCELED DUE TO INCLEMENT WEATHER. ENJOY THE GAMES AT BUDWEISER BRICKHOUSE TAVERN OR SMOKE DADDY WRIGLEYVILLE INSTEAD!\n### Watch college football in Wrigleyville at Gallagher Way\nCalling all college football fans! Gallagher Way is your destination for a college football Saturday on November 2. Gates open at 10 a.m. for the Michigan vs. Maryland game followed by Florida vs. Georgia at 2:30 p.m.\n\nHang out in the grass, snag a Bud Light stadium seat, snap a photo at one of the photo ops, and challenge your friends to giant checkers, jenga, bags and more. Food and drink is available for purchase at Gallagher Way.\n\n![Football-at-Galagher-Way FINAL](//images.ctfassets.net/883h1yvu8sjm/2YMEoWsTzFwEF2PzsbZnUq/8c3776e5fa04b4f439c3908afac68f80/Football-at-Galagher-Way_FINAL.png)\n\n\n## Have you heard?\n__[Budweiser Brickhouse Tavern](https://www.brickhousetavernchi.com/our-events/ \"Budweiser Brickhouse Tavern\")__ is an official Illini and Notre Dame bar! Enjoy specials such as $18 tallboy buckets of Bud & Bud Light (16oz), $6 chicken wings and more. __[Make a reservation.](https://www.sevenrooms.com/reservations/brickhousetavern?venues=brickhousetavern,porterkitchen,federales,benchmarkchicago,80proof,gaslight,sidebarchicago,fremont,highlinebarlounge \"Reserve a table\")__\n\n__[The Smoke Daddy Wrigleyville](https://www.thesmokedaddy.com/ \"Smoke Daddy Wrigleyville\")__ is an official Penn State bar! Enjoy specials such as $5 drafts, $6 Tito's mixers, $5 chili and more.\n",
+    "eventDate": "2019-11-02",
+    "showInRecurringEvents": false,
+    "eventTime": {
+     "sys": {
+      "type": "Link",
+      "linkType": "Entry",
+      "id": "6JqU4K0sxrQtGO5Z62Idtp"
+     }
+    }
+   }
+  },
+  {
+   "sys": {
+    "id": "7v3RTRVvIe828LRTjT5FjX",
+    "type": "Entry",
+    "contentType": {
+     "sys": {
+      "type": "Link",
+      "linkType": "ContentType",
+      "id": "eventTime"
+     }
+    }
+   },
+   "fields": {
+    "startHour": 7,
+    "startMinute": 0,
+    "endHour": 22,
+    "endMinute": 0
+   }
+  },
+  {
+   "sys": {
+    "id": "6OpN0fUMoVmIlUpz8yWS2s",
+    "type": "Entry",
+    "contentType": {
+     "sys": {
+      "type": "Link",
+      "linkType": "ContentType",
+      "id": "eventTime"
+     }
+    }
+   },
+   "fields": {
+    "startHour": 18,
+    "startMinute": 0,
+    "endHour": 22,
+    "endMinute": 0
+   }
+  },
+  {
+   "sys": {
+    "id": "395gfOowYKwLy8WzZzAR8f",
+    "type": "Entry",
+    "contentType": {
+     "sys": {
+      "type": "Link",
+      "linkType": "ContentType",
+      "id": "eventTime"
+     }
+    }
+   },
+   "fields": {
+    "startHour": 7,
+    "startMinute": 0,
+    "endHour": 8,
+    "endMinute": 0
+   }
+  },
+  {
+   "sys": {
+    "id": "2ynApvUKla7hGVKL51QhSq",
+    "type": "Entry",
+    "contentType": {
+     "sys": {
+      "type": "Link",
+      "linkType": "ContentType",
+      "id": "eventTime"
+     }
+    }
+   },
+   "fields": {
+    "startHour": 13,
+    "startMinute": 0,
+    "endHour": 14,
+    "endMinute": 0
+   }
+  },
+  {
+   "sys": {
+    "id": "6JqU4K0sxrQtGO5Z62Idtp",
+    "type": "Entry",
+    "contentType": {
+     "sys": {
+      "type": "Link",
+      "linkType": "ContentType",
+      "id": "eventTime"
+     }
+    }
+   },
+   "fields": {
+    "startHour": 10,
+    "startMinute": 0,
+    "endHour": 18,
+    "endMinute": 0
+   }
+  }
+ ],
+ "includes": {
+  "Entry": []
+ }
+}

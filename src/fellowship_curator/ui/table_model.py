@@ -41,8 +41,8 @@ class RecordTableModel[T](QAbstractTableModel):
         if not index.isValid():
             return None
         record = self._rows[index.row()]
-        if role == Qt.ItemDataRole.DisplayRole:
-            return self._columns[index.column()][1](record)
+        if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
+            return self._columns[index.column()][1](record)  # tooltip shows elided text in full
         if role == Qt.ItemDataRole.FontRole and self._bold and self._bold(record):
             font = QFont()
             font.setBold(True)

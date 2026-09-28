@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QMessageBox,
     QPushButton,
@@ -24,7 +23,7 @@ from fellowship_curator.models import AcceptedEvent
 from fellowship_curator.paths import default_export_dir
 from fellowship_curator.repository import Repository
 from fellowship_curator.ui.format import format_cost, format_when
-from fellowship_curator.ui.style import style_table
+from fellowship_curator.ui.style import size_columns, style_table
 from fellowship_curator.ui.table_model import RecordTableModel
 
 
@@ -57,9 +56,7 @@ class AcceptedView(QWidget):
         self.table.setModel(self.model)
         style_table(self.table)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        size_columns(self.table, stretch=1, widths={2: 190, 3: 280})  # Title; Cost, Location
 
         self.remove_btn = QPushButton("Remove selected")
         self.remove_btn.clicked.connect(self._remove_selected)
