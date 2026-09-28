@@ -1,6 +1,8 @@
 # Fellowship Curator
 
-Cross-platform desktop app (Windows, macOS, Linux) that collects events from modular
+Application for managing/sourcing events for the Fellowship of the Sidequests calendar.
+
+A cross-platform desktop app (Windows, macOS, Linux) that collects events from modular
 scraper integrations, queues them for manual review, and exports accepted events as a
 Google Calendar-importable `.ics` file.
 
