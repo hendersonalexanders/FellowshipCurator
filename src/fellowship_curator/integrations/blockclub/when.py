@@ -28,7 +28,11 @@ _RANGE = rf"\s*(?:[{_DASHES}]|\bto\b|\bthrough\b|\bthru\b)\s*"
 _LIST = r"\s*(?:\band\b|&)\s*"
 _TIME = r"(?:noon|midnight|\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?)"
 
-_DAYS_AT_END = re.compile(rf"(?P<spec>{_ITEM}(?:(?:{_RANGE}|{_LIST}){_ITEM})*)\s*$", re.I)
+# After the first date, a bare day number borrows its month: "Oct. 4-5", "Oct. 30-2".
+_NEXT_ITEM = rf"(?:{_ITEM}|\b\d{{1,2}}\b)"
+_DAYS_AT_END = re.compile(
+    rf"(?P<spec>{_ITEM}(?:(?:{_RANGE}|{_LIST}){_NEXT_ITEM})*)\s*$", re.I
+)
 _SPLIT_DAYS = re.compile(rf"({_RANGE}|{_LIST})", re.I)
 _TIMES = re.compile(rf"^(?P<start>{_TIME})(?:{_RANGE}(?P<end>{_TIME}))?$", re.I)
 _TIME_TOKEN = re.compile(
@@ -83,7 +87,10 @@ def _resolve_days(spec: str, published: date) -> list[date]:
     items, separators = parts[::2], parts[1::2]
     days: list[date] = []
     for i, item in enumerate(items):
-        day = _resolve_one(item.strip(), published)
+        if item.strip().isdigit():
+            day = _same_or_next_month(days[-1], int(item)) if days else None
+        else:
+            day = _resolve_one(item.strip(), published)
         if day is None:
             return []
         is_range_end = i > 0 and not re.fullmatch(_LIST, separators[i - 1], re.I)
@@ -95,6 +102,18 @@ def _resolve_days(spec: str, published: date) -> list[date]:
         else:
             days.append(day)
     return days
+
+
+def _same_or_next_month(previous: date, day_number: int) -> date | None:
+    """Day `day_number` in `previous`'s month, or the next month if that would go backwards."""
+    try:
+        candidate = previous.replace(day=day_number)
+        if candidate <= previous:
+            month = previous.month % 12 + 1
+            candidate = date(previous.year + (month == 1), month, day_number)
+    except ValueError:  # e.g. "Feb. 28-31"
+        return None
+    return candidate
 
 
 def _resolve_one(item: str, published: date) -> date | None:

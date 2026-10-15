@@ -1,13 +1,23 @@
 """Block Club Chicago "things to do" roundups.
 
-https://blockclubchicago.org/things-to-do/ is a landing page (browsers get redirected on to
-the newest weekly roundup, but plain HTTP clients receive the landing page itself). From
-there the newest roundup articles it links to are fetched: at most MAX_ARTICLES requests
-beyond the landing page. A page counts as an article when it carries a publish date.
+Discovery, cheapest and most reliable first:
+
+1. The RSS feed for the site's `things-to-do` tag lists the newest tagged posts. Roundups
+   are picked out by their slug ("...-things-to-do-in-chicago-this-weekend-..."). Other
+   tagged coverage can push roundups far down: in Oct 2026 over 20 Open House Chicago
+   guides posted in one day filled two whole pages. So pages are read until a roundup
+   turns up, posts get older than FEED_MAX_AGE, or FEED_PAGES is reached.
+2. If the feed is unavailable, the /things-to-do/ landing page: it is either an article
+   itself or lists recent posts, but only a handful, so it can miss the roundup.
+
+At most MAX_ARTICLES roundups are then fetched and parsed.
 """
 
 import re
+import xml.etree.ElementTree as ET
+from collections import Counter
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from urllib.parse import urljoin
 
@@ -18,11 +28,17 @@ from fellowship_curator.integrations.base import Integration, RunContext
 from fellowship_curator.integrations.blockclub.article import TZ, parse_article
 from fellowship_curator.models import ScrapedEvent
 
+FEED_URL = "https://blockclubchicago.org/tag/things-to-do/feed/"
+FEED_PAGES = 6  # 10 posts each; a burst of guides once filled two whole pages
+FEED_MAX_AGE = timedelta(days=14)
 LISTING_URL = "https://blockclubchicago.org/things-to-do/"
 MAX_ARTICLES = 2
 _DATED_LINK = re.compile(r"^https://blockclubchicago\.org/(\d{4})/(\d{2})/(\d{2})/[^/?#]+/?$")
 _ROUNDUP_SLUG = re.compile(r"things-to-do", re.I)
+_ROUNDUP_TITLE = re.compile(r"\bthings to do\b.*\bthis weekend\b", re.I)
 _REFRESH_URL = re.compile(r"url\s*=\s*['\"]?([^'\"\s;]+)", re.I)
+
+type Article = tuple[str, str]  # (url, html)
 
 
 class BlockClubChicago(Integration):
@@ -32,34 +48,19 @@ class BlockClubChicago(Integration):
     min_interval = timedelta(days=3)
 
     def fetch(self, ctx: RunContext) -> Iterator[ScrapedEvent]:
-        ctx.progress("Fetching things-to-do page")
-        landing_url, html = self._get(ctx, LISTING_URL)
-
-        if is_article(html):
-            articles = [(landing_url, html)]
+        urls = self._roundups_from_feed(ctx)
+        if urls:
+            articles = self._fetch_articles(ctx, urls)
         else:
-            urls = _refresh_target(html, landing_url) or article_links(html, landing_url)
-            urls = urls[:MAX_ARTICLES]
-            ctx.log.info("Roundup links chosen: %s", urls)
-            if not urls:
-                ctx.log.warning(
-                    "No roundup links found. Dated links on the page: %s",
-                    dated_links(html, landing_url)[:10],
-                )
-            articles = []
-            for i, url in enumerate(urls, 1):
-                ctx.check_cancelled()
-                ctx.progress(f"Fetching article {i}/{len(urls)}")
-                try:
-                    articles.append(self._get(ctx, url))
-                except httpx.HTTPStatusError as exc:
-                    ctx.log.warning("Skipping %s: HTTP %s", url, exc.response.status_code)
+            articles = self._articles_from_landing_page(ctx)
 
         today = _today()
         seen: set[str] = set()
+        current_total = 0
         for article_url, article_html in articles:
             parsed = parse_article(article_html, article_url, ctx.log)
             current = [e for e in parsed if _last_day(e) >= today]
+            current_total += len(current)
             ctx.log.info(
                 "Parsed %d event(s) from %s; %d already ended",
                 len(parsed), article_url, len(parsed) - len(current),
@@ -68,9 +69,79 @@ class BlockClubChicago(Integration):
                 if event.external_id not in seen:
                     seen.add(event.external_id)
                     yield event
+        if articles and not current_total:
+            ctx.log.info(
+                "Every event in the newest roundup has already happened. Block Club usually "
+                "posts the next weekend's roundup on Thursday."
+            )
+
+    # ---- discovery ----------------------------------------------------------------------
+
+    def _roundups_from_feed(self, ctx: RunContext) -> list[str]:
+        """Page through the tag feed until a roundup appears, the feed ends, or posts get
+        older than FEED_MAX_AGE (a roundup that old would only list past events)."""
+        oldest_useful = (_today() - FEED_MAX_AGE).isoformat()
+        seen: list[FeedEntry] = []
+        for page in range(1, FEED_PAGES + 1):
+            ctx.check_cancelled()
+            url = FEED_URL if page == 1 else f"{FEED_URL}?paged={page}"
+            ctx.progress(f"Reading the things-to-do feed (page {page})")
+            try:
+                response = ctx.http.get(url)
+                entries = feed_entries(response.content)
+            except httpx.HTTPStatusError as exc:
+                if page > 1 and exc.response.status_code == 404:
+                    break  # ran past the last page
+                ctx.log.warning("Feed unavailable at %s (%s); using the landing page", url, exc)
+                return []
+            except (httpx.HTTPError, ET.ParseError) as exc:
+                ctx.log.warning("Feed unavailable at %s (%s); using the landing page", url, exc)
+                return []
+            seen.extend(entries)
+            roundups = [e.link for e in entries if e.is_roundup]
+            ctx.log.info(
+                "Feed page %d: %d post(s) from %s to %s, %d roundup(s): %s",
+                page, len(entries), entries[-1].published if entries else "-",
+                entries[0].published if entries else "-", len(roundups), roundups[:MAX_ARTICLES],
+            )
+            if roundups:
+                return roundups[:MAX_ARTICLES]
+            if not entries or entries[-1].published < oldest_useful:
+                break
+        titles = Counter(_title_shape(e.title) for e in seen)
+        ctx.log.warning(
+            "No current roundup in %d feed post(s); trying the landing page. Most common: %s",
+            len(seen), titles.most_common(5),
+        )
+        return []
+
+    def _articles_from_landing_page(self, ctx: RunContext) -> list[Article]:
+        ctx.progress("Fetching things-to-do page")
+        landing_url, html = self._get(ctx, LISTING_URL)
+        if is_article(html):
+            return [(landing_url, html)]
+        urls = (_refresh_target(html, landing_url) or article_links(html, landing_url))
+        ctx.log.info("Roundup links chosen from the landing page: %s", urls[:MAX_ARTICLES])
+        if not urls:
+            ctx.log.warning(
+                "No roundup links found. Dated links on the page: %s",
+                dated_links(html, landing_url)[:10],
+            )
+        return self._fetch_articles(ctx, urls[:MAX_ARTICLES])
+
+    def _fetch_articles(self, ctx: RunContext, urls: list[str]) -> list[Article]:
+        articles: list[Article] = []
+        for i, url in enumerate(urls, 1):
+            ctx.check_cancelled()
+            ctx.progress(f"Fetching article {i}/{len(urls)}")
+            try:
+                articles.append(self._get(ctx, url))
+            except httpx.HTTPStatusError as exc:
+                ctx.log.warning("Skipping %s: HTTP %s", url, exc.response.status_code)
+        return articles
 
     @staticmethod
-    def _get(ctx: RunContext, url: str) -> tuple[str, str]:
+    def _get(ctx: RunContext, url: str) -> Article:
         response = ctx.http.get(url)
         tree = HTMLParser(response.text)
         title = tree.css_first("title")
@@ -82,6 +153,38 @@ class BlockClubChicago(Integration):
         return str(response.url), response.text
 
 
+@dataclass(frozen=True, slots=True)
+class FeedEntry:
+    link: str
+    title: str
+    published: str  # YYYY-MM-DD, from the article URL
+
+    @property
+    def is_roundup(self) -> bool:
+        return bool(_ROUNDUP_SLUG.search(self.link) or _ROUNDUP_TITLE.search(self.title))
+
+
+def feed_entries(xml: bytes) -> list[FeedEntry]:
+    """Dated articles in an RSS feed, newest first."""
+    entries: dict[str, FeedEntry] = {}
+    for item in ET.fromstring(xml).iter("item"):
+        link = (item.findtext("link") or "").strip().split("#")[0]
+        if m := _DATED_LINK.match(link):
+            title = " ".join((item.findtext("title") or "").split())
+            entries[link] = FeedEntry(link, title, "-".join(m.groups()))
+    return sorted(entries.values(), key=lambda e: e.published, reverse=True)
+
+
+def _title_shape(title: str) -> str:
+    """Collapse "Here's What To See In <place> During Open House Chicago" style series."""
+    return re.sub(r"\b(?:In|On)\b.*\bDuring\b", "In … During", title)
+
+
+def feed_links(xml: bytes) -> list[str]:
+    """Dated article links from an RSS feed, newest first."""
+    return [e.link for e in feed_entries(xml)]
+
+
 def is_article(html: str) -> bool:
     tree = HTMLParser(html)
     return bool(
@@ -91,12 +194,20 @@ def is_article(html: str) -> bool:
 
 
 def dated_links(html: str, base_url: str) -> list[str]:
-    """Links to dated blockclubchicago.org articles, newest first."""
+    """Links to dated blockclubchicago.org articles on an HTML page, newest first."""
+    hrefs = [
+        urljoin(base_url, anchor.attributes.get("href") or "")
+        for anchor in HTMLParser(html).css("a[href]")
+    ]
+    return _newest_first(hrefs)
+
+
+def _newest_first(urls: list[str]) -> list[str]:
     found: dict[str, tuple[str, ...]] = {}
-    for anchor in HTMLParser(html).css("a[href]"):
-        href = urljoin(base_url, anchor.attributes.get("href") or "").split("#")[0]
-        if m := _DATED_LINK.match(href):
-            found[href] = m.groups()
+    for url in urls:
+        url = url.split("#")[0]
+        if m := _DATED_LINK.match(url):
+            found[url] = m.groups()
     return sorted(found, key=lambda u: found[u], reverse=True)
 
 
