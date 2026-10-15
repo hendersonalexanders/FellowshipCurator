@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QStyledItemDelegate,
     QStyleOptionViewItem,
     QTableView,
+    QTreeView,
 )
 
 # Flat, full-row selection. Without this, the Windows 11 style draws each selected cell as
@@ -40,15 +41,21 @@ class _RowTintDelegate(QStyledItemDelegate):
         super().paint(painter, option, index)
 
 
-def size_columns(table: QTableView, stretch: int, widths: dict[int, int]) -> None:
+_TREE_QSS = _TABLE_QSS.replace("QTableView", "QTreeView") + """
+QTreeView::branch:selected { background: palette(highlight); }
+"""
+
+
+def size_columns(view: QTableView | QTreeView, stretch: int, widths: dict[int, int]) -> None:
     """Fit most columns to content; `stretch` takes the leftover space; `widths` columns
-    start at a fixed width (user-resizable), eliding long text instead of widening the table."""
-    header = table.horizontalHeader()
+    start at a fixed width (user-resizable), eliding long text instead of widening the view."""
+    header = view.horizontalHeader() if isinstance(view, QTableView) else view.header()
+    header.setStretchLastSection(False)
     header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
     header.setSectionResizeMode(stretch, QHeaderView.ResizeMode.Stretch)
     for column, width in widths.items():
         header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
-        table.setColumnWidth(column, width)
+        view.setColumnWidth(column, width)
 
 
 def style_table(table: QTableView) -> None:
@@ -58,3 +65,12 @@ def style_table(table: QTableView) -> None:
     table.verticalHeader().hide()
     table.setStyleSheet(_TABLE_QSS)
     table.setItemDelegate(_RowTintDelegate(table))
+
+
+def style_tree(tree: QTreeView) -> None:
+    tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    tree.setUniformRowHeights(True)
+    tree.setAllColumnsShowFocus(True)
+    tree.setWordWrap(False)
+    tree.setStyleSheet(_TREE_QSS)
+    tree.setItemDelegate(_RowTintDelegate(tree))

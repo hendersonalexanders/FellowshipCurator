@@ -30,6 +30,13 @@ on Windows) as a single SQLite file.
 2. **Review Queue**: every new or changed event lands here. Accept with `A`, reject with `R`.
    A changed event is marked *Updated* and shows a field-by-field diff. Content you rejected
    never comes back unless the source changes it again.
+   - **Grouped** layout (default): *Updated* and *New* folders, and an event listed on several
+     dates collapses into one row you can expand. Selecting a folder or a multi-date row and
+     pressing `A`/`R` acts on everything inside it that the filters show; 10 or more events at
+     once asks for confirmation. **Table** layout shows one flat row per event.
+   - Filter bar: search (`Ctrl+F`, every word must match title, location, cost or source),
+     source, New/Updated, date window and *Free only*. Click headers to sort; right-click a
+     header to show or hide columns. Layout and hidden columns are remembered.
 3. **Accepted**: press **Export .ics**. "Pending changes only" (the default) writes only
    events that are new or changed since the last export, and "All accepted" writes everything.
    Import the file in Google Calendar under *Settings → Import & export*.
