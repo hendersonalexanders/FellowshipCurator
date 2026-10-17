@@ -49,3 +49,33 @@ def test_fingerprint_detects_material_change(make_event: MakeEvent) -> None:
 )
 def test_parse_cost(text: str, expected: tuple[Decimal | None, Decimal | None]) -> None:
     assert parse_cost(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("location", "pinned"),
+    [
+        (
+            "North Lincoln Avenue from Sunnyside to Lawrence Avenues, Lincoln Square",
+            "North Lincoln Avenue & Sunnyside Avenue, Lincoln Square",
+        ),
+        (
+            "East 47th Street from South Wabash to South Cottage Grove avenues, Bronzeville",
+            "East 47th Street & South Wabash Avenue, Bronzeville",
+        ),
+        (
+            "North Milwaukee Avenue between the North/Damen intersection and Ashland Avenue",
+            "North & Damen",
+        ),
+        ("St. Alphonsus Church, 1429 W. Wellington Ave., Lakeview", None),
+        ("Various locations, Andersonville", None),
+        ("Music from the Heart Hall, 100 Main St.", None),  # "from" but not a street range
+    ],
+)
+def test_pin_street_range(location: str, pinned: str | None) -> None:
+    from fellowship_curator.integrations.helpers import pin_street_range
+
+    result, area = pin_street_range(location)
+    if pinned is None:
+        assert (result, area) == (location, None)
+    else:
+        assert (result, area) == (pinned, location)

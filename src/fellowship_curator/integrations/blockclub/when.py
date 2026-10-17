@@ -66,6 +66,41 @@ def parse_when(text: str, published: date, section_day: date | None = None) -> l
     return occurrences
 
 
+# Stricter patterns for finding dates inside prose ("...open to the public Saturday and
+# Sunday"): full month/day names only, so words like "Mark 5" or "sun" don't match.
+_PROSE_MONTH = (
+    r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+    r"|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{1,2}\b"
+)
+_PROSE_DAY = r"\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b"
+_PROSE_DATES = re.compile(
+    rf"{_PROSE_MONTH}(?:(?:{_RANGE}|{_LIST})(?:{_PROSE_MONTH}|\d{{1,2}}\b))*", re.I
+)
+_PROSE_DAYS = re.compile(rf"{_PROSE_DAY}(?:(?:{_RANGE}|{_LIST}){_PROSE_DAY})*", re.I)
+
+
+def dates_mentioned(
+    text: str, published: date, within: timedelta = timedelta(days=21)
+) -> list[date]:
+    """Days an article says something happens, for prose without a when-line.
+
+    Tries explicit dates ("Oct. 17-18"), then weekdays ("Saturday and Sunday"), then
+    "this weekend". Only days from `published` to `published + within` count, so history
+    ("first held Oct. 3, 2011") can't sneak in.
+    """
+    window_end = published + within
+    for pattern in (_PROSE_DATES, _PROSE_DAYS):
+        for match in pattern.finditer(text):
+            days = sorted({d for occ in parse_when(match.group(), published) for d in occ.days})
+            days = [d for d in days if published <= d <= window_end]
+            if days:
+                return days
+    if re.search(r"\bthis weekend\b", text, re.I):
+        saturday = published + timedelta(days=(5 - published.weekday()) % 7)
+        return [saturday, saturday + timedelta(days=1)]
+    return []
+
+
 def _parse_segment(segment: str, published: date, section_day: date | None) -> Occurrence | None:
     days: list[date] = []
     time_text = segment

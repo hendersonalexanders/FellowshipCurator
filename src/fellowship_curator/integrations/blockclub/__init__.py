@@ -10,7 +10,9 @@ Discovery, cheapest and most reliable first:
 2. If the feed is unavailable, the /things-to-do/ landing page: it is either an article
    itself or lists recent posts, but only a handful, so it can miss the roundup.
 
-At most MAX_ARTICLES roundups are then fetched and parsed.
+At most MAX_ARTICLES roundups are then fetched and parsed. If the newest posts include an
+Open House Chicago guide, it is fetched too and becomes one all-day event per festival day
+(see open_house.py).
 """
 
 import re
@@ -26,6 +28,7 @@ from selectolax.parser import HTMLParser
 
 from fellowship_curator.integrations.base import Integration, RunContext
 from fellowship_curator.integrations.blockclub.article import TZ, parse_article
+from fellowship_curator.integrations.blockclub.open_house import is_guide, parse_guide
 from fellowship_curator.models import ScrapedEvent
 
 FEED_URL = "https://blockclubchicago.org/tag/things-to-do/feed/"
@@ -48,11 +51,12 @@ class BlockClubChicago(Integration):
     min_interval = timedelta(days=3)
 
     def fetch(self, ctx: RunContext) -> Iterator[ScrapedEvent]:
-        urls = self._roundups_from_feed(ctx)
+        guides: list[str] = []  # Open House Chicago guides noticed along the way
+        urls = self._roundups_from_feed(ctx, guides)
         if urls:
             articles = self._fetch_articles(ctx, urls)
         else:
-            articles = self._articles_from_landing_page(ctx)
+            articles = self._articles_from_landing_page(ctx, guides)
 
         today = _today()
         seen: set[str] = set()
@@ -74,10 +78,28 @@ class BlockClubChicago(Integration):
                 "Every event in the newest roundup has already happened. Block Club usually "
                 "posts the next weekend's roundup on Thursday."
             )
+        yield from self._open_house(ctx, guides[:1], today, seen)
+
+    def _open_house(
+        self, ctx: RunContext, guides: list[str], today: date, seen: set[str]
+    ) -> Iterator[ScrapedEvent]:
+        """One all-day event per Open House Chicago day, unless a roundup already listed
+        the festival for that day (the roundup's version usually has hours)."""
+        for guide_url, html in self._fetch_articles(ctx, guides):
+            parsed = parse_guide(html, guide_url, ctx.log)
+            current = [e for e in parsed if _last_day(e) >= today]
+            fresh = [e for e in current if e.external_id not in seen]
+            ctx.log.info(
+                "Open House guide %s: %d day(s), %d already ended, %d already in a roundup",
+                guide_url, len(parsed), len(parsed) - len(current), len(current) - len(fresh),
+            )
+            for event in fresh:
+                seen.add(event.external_id)
+                yield event
 
     # ---- discovery ----------------------------------------------------------------------
 
-    def _roundups_from_feed(self, ctx: RunContext) -> list[str]:
+    def _roundups_from_feed(self, ctx: RunContext, guides: list[str]) -> list[str]:
         """Page through the tag feed until a roundup appears, the feed ends, or posts get
         older than FEED_MAX_AGE (a roundup that old would only list past events)."""
         oldest_useful = (_today() - FEED_MAX_AGE).isoformat()
@@ -98,6 +120,9 @@ class BlockClubChicago(Integration):
                 ctx.log.warning("Feed unavailable at %s (%s); using the landing page", url, exc)
                 return []
             seen.extend(entries)
+            guides.extend(
+                e.link for e in entries if is_guide(e.title, e.link) and e.link not in guides
+            )
             roundups = [e.link for e in entries if e.is_roundup]
             ctx.log.info(
                 "Feed page %d: %d post(s) from %s to %s, %d roundup(s): %s",
@@ -115,11 +140,12 @@ class BlockClubChicago(Integration):
         )
         return []
 
-    def _articles_from_landing_page(self, ctx: RunContext) -> list[Article]:
+    def _articles_from_landing_page(self, ctx: RunContext, guides: list[str]) -> list[Article]:
         ctx.progress("Fetching things-to-do page")
         landing_url, html = self._get(ctx, LISTING_URL)
         if is_article(html):
             return [(landing_url, html)]
+        guides.extend(u for u in dated_links(html, landing_url) if is_guide("", u))
         urls = (_refresh_target(html, landing_url) or article_links(html, landing_url))
         ctx.log.info("Roundup links chosen from the landing page: %s", urls[:MAX_ARTICLES])
         if not urls:

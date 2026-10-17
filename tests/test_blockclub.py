@@ -94,10 +94,12 @@ def test_multi_day_different_hours(events: dict) -> None:  # type: ignore[type-a
     fri = events["st-alphonsus-oktoberfest:2026-09-25"]
     sun = events["st-alphonsus-oktoberfest:2026-09-27"]
     assert (fri.start, fri.end) == (
-        datetime(2026, 9, 25, 17, tzinfo=TZ), datetime(2026, 9, 25, 22, tzinfo=TZ)
+        datetime(2026, 9, 25, 17, tzinfo=TZ),
+        datetime(2026, 9, 25, 22, tzinfo=TZ),
     )
     assert (sun.start, sun.end) == (
-        datetime(2026, 9, 27, 12, tzinfo=TZ), datetime(2026, 9, 27, 19, tzinfo=TZ)
+        datetime(2026, 9, 27, 12, tzinfo=TZ),
+        datetime(2026, 9, 27, 19, tzinfo=TZ),
     )
     assert (fri.cost_min, fri.cost_max) == (Decimal(5), Decimal(10))
     assert fri.location == "St. Alphonsus Church, 1429 W. Wellington Ave., Lakeview, Chicago, IL"
@@ -291,7 +293,10 @@ def test_feed_paging_stops_at_the_end_of_the_feed(monkeypatch: pytest.MonkeyPatc
     }
     _events, requested = _run(pages, monkeypatch)
     assert requested[1:] == [
-        blockclub.FEED_URL, f"{blockclub.FEED_URL}?paged=2", blockclub.LISTING_URL, ARTICLE_URL
+        blockclub.FEED_URL,
+        f"{blockclub.FEED_URL}?paged=2",
+        blockclub.LISTING_URL,
+        ARTICLE_URL,
     ]
 
 
@@ -310,7 +315,8 @@ def test_feed_roundup_recognised_by_title(monkeypatch: pytest.MonkeyPatch) -> No
     odd_slug = "https://blockclubchicago.org/2026/10/08/weekend-guide-open-house-and-more/"
     feed = (
         '<?xml version="1.0"?><rss version="2.0"><channel>'
-        f"<item><title>Open House Chicago Guide</title><link>{OPEN_HOUSE[0]}</link></item>"
+        "<item><title>Here's What To See In Austin During Open House Chicago</title>"
+        f"<link>{OPEN_HOUSE[0]}</link></item>"
         "<item><title>21 Things To Do In Chicago This Weekend: Open House And More</title>"
         f"<link>{odd_slug}</link></item></channel></rss>"
     )
@@ -335,3 +341,80 @@ def test_article_links_newest_first() -> None:
 
 def test_registered() -> None:
     assert discover()["blockclub_chicago"] is BlockClubChicago
+
+
+# ---- user feedback (Oct 2026): Apple Fest ---------------------------------------------------
+
+APPLE_FEST = """<html><head>
+<link rel="canonical" href="https://blockclubchicago.org/2026/10/01/24-things-to-do/">
+<meta property="article:published_time" content="2026-10-01T12:00:00+00:00">
+</head><body><div class="entry-content">
+<h2>All Weekend</h2>
+<h3>Apple Fest</h3>
+<p>3-7 p.m. Friday, 9 a.m.-6 p.m. Saturday-Sunday</p>
+<p>North Lincoln Avenue from Sunnyside to Lawrence Avenues, Lincoln Square</p>
+<p>Lincoln Square’s Apple Fest returns this month with tents full of Midwestern produce, as
+well as apple-themed festival foods, cider, local vendors, live music and kids’ activities.
+Chicago’s own Jesse White Tumblers will also be performing Friday evening. There is a $5
+suggested donation at the gate. See the full schedule of events and vendors
+<a href="https://www.lincolnsquare.org/apple-fest">here</a>.</p>
+</div></body></html>"""
+
+
+def test_blurb_and_cost_in_one_paragraph_are_separated() -> None:
+    """Feedback #1: the whole Apple Fest blurb ended up as its cost."""
+    events = parse_article(APPLE_FEST)
+    assert len(events) == 3
+    event = events[0]
+    assert event.cost_text == "There is a $5 suggested donation at the gate."
+    assert (event.cost_min, event.cost_max) == (Decimal(5), Decimal(5))
+    assert event.summary.startswith("Lincoln Square’s Apple Fest returns this month")
+    assert "Jesse White Tumblers will also be performing Friday evening." in event.summary
+    assert "suggested donation" not in event.summary
+    assert "See the full schedule" not in event.summary
+    assert event.url == "https://www.lincolnsquare.org/apple-fest"
+
+
+def test_street_range_location_is_pinned_to_a_corner() -> None:
+    """Feedback #2: "North Lincoln Avenue from Sunnyside to Lawrence" was too vague."""
+    event = parse_article(APPLE_FEST)[0]
+    assert event.location == "North Lincoln Avenue & Sunnyside Avenue, Lincoln Square, Chicago, IL"
+    assert "Area: North Lincoln Avenue from Sunnyside to Lawrence Avenues, Lincoln Square" in (
+        event.summary
+    )
+
+
+def test_fixture_street_festivals_are_pinned(events: dict) -> None:  # type: ignore[type-arg]
+    assert events["armitage-county-fair:2026-09-26"].location == (
+        "W. Armitage Ave. & California Avenue, Logan Square, Chicago, IL"
+    )
+    assert events["clark-street-live:2026-09-26"].location == (
+        "N. Clark St. & Addison St., Wrigleyville, Chicago, IL"
+    )
+    # Real addresses are left alone.
+    assert events["teeny-con:2026-09-27"].location == (
+        "Idea Box Integrated Arts, 5419 N. Lincoln Ave., Lincoln Square, Chicago, IL"
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "Tickets start at $14. Learn more and purchase tickets here.",
+            ("", "Tickets start at $14."),
+        ),
+        ("This is a free event. Learn more and RSVP h ere.", ("", "This is a free event.")),
+        ("Check out all the details about this free event at the market website.", ("", "Free")),
+        ("Learn more about the weekend programming here.", ("", "")),
+        ("Tickets are $20 and on sale here.", ("", "Tickets are $20 and on sale here.")),
+        (
+            "Doors open at 7 p.m. Tickets are $10. Get tickets here.",
+            ("Doors open at 7 p.m.", "Tickets are $10."),
+        ),
+    ],
+)
+def test_split_trailer(text: str, expected: tuple[str, str]) -> None:
+    from fellowship_curator.integrations.blockclub.article import split_trailer
+
+    assert split_trailer(text) == expected

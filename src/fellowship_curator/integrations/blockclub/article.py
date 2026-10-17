@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 from selectolax.parser import HTMLParser, Node
 
 from fellowship_curator.integrations.blockclub.when import Occurrence, parse_when
-from fellowship_curator.integrations.helpers import clean_text, parse_cost
+from fellowship_curator.integrations.helpers import clean_text, parse_cost, pin_street_range
 from fellowship_curator.models import ScrapedEvent
 
 TZ = ZoneInfo("America/Chicago")
@@ -31,6 +31,14 @@ _COST_HINT = re.compile(r"\$|\bfree\b|\bdonation\b|\btickets?\b|\badmission\b|\b
 _LINK_SENTENCE = re.compile(
     r"\s*(?:Learn more|Check out|Get tickets|Buy tickets|RSVP|Register|More info)\b.*$", re.I
 )
+_LINK_LEAD = re.compile(
+    r"^(?:Learn more|Check out|Get tickets|Buy tickets|RSVP|Register|More info|See|Visit|Find"
+    r"|Head to|Reserve|Purchase)\b",
+    re.I,
+)
+_ENDS_WITH_HERE = re.compile(r"\bh\s?ere\s*[.!]?\s*$", re.I)  # "RSVP h ere." happens
+# A sentence ends at . ! or ? (plus any closing quotes) before a capital, digit or quote.
+_SENTENCE_END = re.compile(r"(?<=[.!?])[\"”’)]*\s+(?=[A-Z0-9“\"‘$])")  # noqa: RUF001
 _TRACKING_PARAMS = re.compile(r"^(?:utm_.*|fbclid|gclid|aff|mc_[a-z]+|_ga)$", re.I)
 _MAX_LOCATION_LENGTH = 150  # anything longer is description text, not an address
 
@@ -122,11 +130,19 @@ def _to_events(
         rest = rest[1:]
 
     trailer = rest[-1] if rest and _is_trailer(rest[-1]) else None
-    description = [clean_text(p.text()) for p in (rest[:-1] if trailer else rest)]
-    cost_text = _cost(trailer) if trailer else ""
+    description = [node_text(p) for p in (rest[:-1] if trailer else rest)]
+    cost_text = ""
+    if trailer:
+        # The closing paragraph is sometimes the whole blurb plus the cost, e.g. Apple
+        # Fest: "...returns this month with... There is a $5 suggested donation at the
+        # gate. See the full schedule here." Only the cost sentences belong in Cost.
+        blurb, cost_text = split_trailer(node_text(trailer))
+        description.append(blurb)
     link = _first_link([trailer] if trailer else []) or _first_link(rest)
+    pinned, area = pin_street_range(location)
     credit = f"Listed by Block Club Chicago: {article_url}"
-    summary = "\n\n".join(filter(None, [*description, credit]))
+    summary = "\n\n".join(filter(None, [*description, f"Area: {area}" if area else "", credit]))
+    location = pinned
     slug = _slug(raw.title)
     cost_min, cost_max = parse_cost(cost_text)
 
@@ -178,13 +194,28 @@ def _is_trailer(p: Node) -> bool:
     return bool(_LINK_SENTENCE.search(text) or _COST_HINT.search(text))
 
 
-def _cost(trailer: Node) -> str:
-    text = clean_text(trailer.text())
-    cost = _LINK_SENTENCE.sub("", text).strip()
-    if _COST_HINT.search(cost):
-        return cost
-    # e.g. "Check out all the details about this free event at the market website."
-    return "Free" if re.search(r"\bfree\b", text, re.I) else ""
+def split_trailer(text: str) -> tuple[str, str]:
+    """(description, cost) from a closing paragraph, sentence by sentence.
+
+    Cost sentences mention money, tickets, admission or "free". Link sentences ("Learn
+    more here.", "See the full schedule here.") are dropped unless they carry a price.
+    Everything else is description.
+    """
+    description: list[str] = []
+    cost: list[str] = []
+    free_in_link = False
+    for sentence in _SENTENCE_END.split(text.strip()):
+        if not sentence:
+            continue
+        if _LINK_LEAD.match(sentence) or _ENDS_WITH_HERE.search(sentence):
+            if "$" in sentence:
+                cost.append(sentence)  # "Tickets are $20 and on sale here."
+            elif re.search(r"\bfree\b", sentence, re.I):
+                free_in_link = True  # "Check out the details about this free event..."
+            continue
+        (cost if _COST_HINT.search(sentence) else description).append(sentence)
+    cost_text = " ".join(cost) or ("Free" if free_in_link else "")
+    return " ".join(description), cost_text
 
 
 def _first_link(paragraphs: list[Node]) -> str:
@@ -192,6 +223,23 @@ def _first_link(paragraphs: list[Node]) -> str:
         if anchor := p.css_first("a[href]"):
             return _clean_url(anchor.attributes.get("href") or "")
     return ""
+
+
+def node_text(node: Node) -> str:
+    """Visible text with <br> treated as a space ("residence.<br>People" stays two words)."""
+    parts: list[str] = []
+
+    def collect(parent: Node) -> None:  # iter() stays inside `parent`; traverse() doesn't
+        for child in parent.iter(include_text=True):
+            if child.tag == "br":
+                parts.append(" ")
+            elif child.tag == "-text":
+                parts.append(child.text(deep=False) or "")
+            else:
+                collect(child)
+
+    collect(node)
+    return clean_text("".join(parts))
 
 
 def _clean_url(url: str) -> str:
