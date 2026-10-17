@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 from importlib.resources import files
 from zoneinfo import ZoneInfo
 
-from selectolax.parser import HTMLParser, Node
+from selectolax.lexbor import LexborHTMLParser, LexborNode
 
 from fellowship_curator.integrations.base import Integration, RunContext
 from fellowship_curator.integrations.helpers import clean_text, parse_cost, parse_when
@@ -33,7 +33,7 @@ class SampleIntegration(Integration):
         variant = "2" if os.environ.get("FELLOWSHIP_SAMPLE_VARIANT") == "2" else "1"
         html = files(__package__).joinpath(f"events_v{variant}.html").read_text("utf-8")
         ctx.progress(f"Parsing fixture v{variant}")
-        for node in HTMLParser(html).css("article.event"):
+        for node in LexborHTMLParser(html).css("article.event"):
             ctx.check_cancelled()
             event = _parse_event(node)
             if event is None:
@@ -42,12 +42,12 @@ class SampleIntegration(Integration):
             yield event
 
 
-def _text(node: Node, selector: str) -> str:
+def _text(node: LexborNode, selector: str) -> str:
     found = node.css_first(selector)
     return clean_text(found.text()) if found else ""
 
 
-def _when(node: Node, selector: str) -> date | datetime | None:
+def _when(node: LexborNode, selector: str) -> date | datetime | None:
     found = node.css_first(selector)
     if found is None:
         return None
@@ -59,7 +59,7 @@ def _when(node: Node, selector: str) -> date | datetime | None:
     return parse_when(found.text(), TZ)
 
 
-def _parse_event(node: Node) -> ScrapedEvent | None:
+def _parse_event(node: LexborNode) -> ScrapedEvent | None:
     external_id = node.attributes.get("data-id")
     start = _when(node, ".start")
     title = _text(node, ".title")

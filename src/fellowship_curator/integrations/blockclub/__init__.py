@@ -24,7 +24,7 @@ from datetime import date, datetime, timedelta
 from urllib.parse import urljoin
 
 import httpx
-from selectolax.parser import HTMLParser
+from selectolax.lexbor import LexborHTMLParser
 
 from fellowship_curator.integrations.base import Integration, RunContext
 from fellowship_curator.integrations.blockclub.article import TZ, parse_article
@@ -169,7 +169,7 @@ class BlockClubChicago(Integration):
     @staticmethod
     def _get(ctx: RunContext, url: str) -> Article:
         response = ctx.http.get(url)
-        tree = HTMLParser(response.text)
+        tree = LexborHTMLParser(response.text)
         title = tree.css_first("title")
         ctx.log.info(
             "Fetched %s -> %s (HTTP %s, %d chars, title %r, article=%s)",
@@ -212,7 +212,7 @@ def feed_links(xml: bytes) -> list[str]:
 
 
 def is_article(html: str) -> bool:
-    tree = HTMLParser(html)
+    tree = LexborHTMLParser(html)
     return bool(
         tree.css_first("meta[property='article:published_time']")
         and tree.css_first(".entry-content")
@@ -223,7 +223,7 @@ def dated_links(html: str, base_url: str) -> list[str]:
     """Links to dated blockclubchicago.org articles on an HTML page, newest first."""
     hrefs = [
         urljoin(base_url, anchor.attributes.get("href") or "")
-        for anchor in HTMLParser(html).css("a[href]")
+        for anchor in LexborHTMLParser(html).css("a[href]")
     ]
     return _newest_first(hrefs)
 
@@ -243,7 +243,7 @@ def article_links(html: str, base_url: str = LISTING_URL) -> list[str]:
 
 
 def _refresh_target(html: str, base_url: str) -> list[str]:
-    for meta in HTMLParser(html).css("meta[http-equiv]"):
+    for meta in LexborHTMLParser(html).css("meta[http-equiv]"):
         if (meta.attributes.get("http-equiv") or "").lower() != "refresh":
             continue
         if m := _REFRESH_URL.search(meta.attributes.get("content") or ""):

@@ -11,7 +11,7 @@ import logging
 import re
 from collections.abc import Iterator
 
-from selectolax.parser import HTMLParser, Node
+from selectolax.lexbor import LexborHTMLParser, LexborNode
 
 from fellowship_curator.integrations.blockclub.article import (
     _canonical_url,
@@ -37,7 +37,7 @@ def parse_guide(
     html: str, url: str | None = None, log: logging.Logger | None = None
 ) -> list[ScrapedEvent]:
     log = log or logging.getLogger(__name__)
-    tree = HTMLParser(html)
+    tree = LexborHTMLParser(html)
     guide_url = url or _canonical_url(tree) or ""
     published = _published_date(tree)
     body = tree.css_first(".entry-content")
@@ -79,7 +79,7 @@ def parse_guide(
     ]
 
 
-def _intro_and_neighborhoods(body: Node) -> tuple[list[str], list[tuple[str, str]]]:
+def _intro_and_neighborhoods(body: LexborNode) -> tuple[list[str], list[tuple[str, str]]]:
     """Paragraphs before the neighborhood list (minus its lead-in line), and the list."""
     intro: list[str] = []
     for node in _blocks(body):
@@ -100,7 +100,7 @@ def _intro_and_neighborhoods(body: Node) -> tuple[list[str], list[tuple[str, str
     return intro, []
 
 
-def _blocks(parent: Node) -> Iterator[Node]:
+def _blocks(parent: LexborNode) -> Iterator[LexborNode]:
     """Paragraphs, lists and headings in page order, at any depth. (A CSS selector list
     like "p, ul" returns matches grouped by selector, not in page order.) WordPress group
     blocks are skipped: they hold sidebars like the "Listen 🎧" podcast box, whose own
@@ -115,7 +115,7 @@ def _blocks(parent: Node) -> Iterator[Node]:
             yield from _blocks(child)
 
 
-def _official_site(body: Node) -> str | None:
+def _official_site(body: LexborNode) -> str | None:
     for anchor in body.css("a[href]"):
         href = anchor.attributes.get("href") or ""
         if "openhousechicago.org" in href:

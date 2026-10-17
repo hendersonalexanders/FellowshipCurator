@@ -19,7 +19,7 @@ from itertools import pairwise
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
-from selectolax.parser import HTMLParser, Node
+from selectolax.lexbor import LexborHTMLParser, LexborNode
 
 from fellowship_curator.integrations.blockclub.when import Occurrence, parse_when
 from fellowship_curator.integrations.helpers import clean_text, parse_cost, pin_street_range
@@ -47,14 +47,14 @@ _MAX_LOCATION_LENGTH = 150  # anything longer is description text, not an addres
 class _RawEvent:
     title: str
     section: str
-    paragraphs: list[Node]
+    paragraphs: list[LexborNode]
 
 
 def parse_article(
     html: str, url: str | None = None, log: logging.Logger | None = None
 ) -> list[ScrapedEvent]:
     log = log or logging.getLogger(__name__)
-    tree = HTMLParser(html)
+    tree = LexborHTMLParser(html)
     article_url = url or _canonical_url(tree) or ""
     published = _published_date(tree)
     if published is None:
@@ -75,12 +75,12 @@ def parse_article(
     return events
 
 
-def _canonical_url(tree: HTMLParser) -> str | None:
+def _canonical_url(tree: LexborHTMLParser) -> str | None:
     link = tree.css_first("link[rel=canonical]")
     return link.attributes.get("href") if link else None
 
 
-def _published_date(tree: HTMLParser) -> date | None:
+def _published_date(tree: LexborHTMLParser) -> date | None:
     meta = tree.css_first("meta[property='article:published_time']")
     content = meta.attributes.get("content") if meta else None
     if not content:
@@ -88,7 +88,7 @@ def _published_date(tree: HTMLParser) -> date | None:
     return datetime.fromisoformat(content).astimezone(TZ).date()
 
 
-def _raw_events(body: Node) -> Iterator[_RawEvent]:
+def _raw_events(body: LexborNode) -> Iterator[_RawEvent]:
     section = ""
     current: _RawEvent | None = None
     for node in body.iter():
@@ -188,7 +188,7 @@ def _consecutive(days: tuple[date, ...]) -> bool:
     return all((b - a).days == 1 for a, b in pairwise(days))
 
 
-def _is_trailer(p: Node) -> bool:
+def _is_trailer(p: LexborNode) -> bool:
     """The closing cost / "learn more" paragraph."""
     text = clean_text(p.text())
     return bool(_LINK_SENTENCE.search(text) or _COST_HINT.search(text))
@@ -218,18 +218,18 @@ def split_trailer(text: str) -> tuple[str, str]:
     return " ".join(description), cost_text
 
 
-def _first_link(paragraphs: list[Node]) -> str:
+def _first_link(paragraphs: list[LexborNode]) -> str:
     for p in paragraphs:
         if anchor := p.css_first("a[href]"):
             return _clean_url(anchor.attributes.get("href") or "")
     return ""
 
 
-def node_text(node: Node) -> str:
+def node_text(node: LexborNode) -> str:
     """Visible text with <br> treated as a space ("residence.<br>People" stays two words)."""
     parts: list[str] = []
 
-    def collect(parent: Node) -> None:  # iter() stays inside `parent`; traverse() doesn't
+    def collect(parent: LexborNode) -> None:  # iter() stays inside `parent`; traverse() doesn't
         for child in parent.iter(include_text=True):
             if child.tag == "br":
                 parts.append(" ")

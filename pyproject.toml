@@ -11,7 +11,7 @@ requires-python = ">=3.14"
 dependencies = [
     "PySide6>=6.11",
     "httpx>=0.28",
-    "selectolax>=0.4",
+    "selectolax>=0.4,<2",  # 1.0 removed selectolax.parser; we use the lexbor engine
     "dateparser>=1.4",
     "icalendar>=7.0",
     "platformdirs>=4.4",
