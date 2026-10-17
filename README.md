@@ -80,11 +80,38 @@ class CityParks(Integration):
 - See `integrations/sample/` for a complete example. Run the app with
   `FELLOWSHIP_SAMPLE_VARIANT=2` to simulate the source changing.
 
-## Packaging
+## Packaging and releases (Windows)
+
+The version lives in one place: `__version__` in `src/fellowship_curator/__init__.py`.
+
+**Build the installer locally** (needs Inno Setup 6: `winget install JRSoftware.InnoSetup`):
 
 ```bash
-pyinstaller packaging/fellowship_curator.spec
+powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 ```
 
-The output is in `dist/`. Each OS must build its own bundle. CI builds all three when you
-push a `v*` tag.
+This builds the PyInstaller bundle, smoke-tests it, and writes
+`dist\FellowshipCurator-Setup-<version>.exe`. The installer installs per user (no admin
+prompt) into `%LOCALAPPDATA%\Programs\Fellowship Curator`, adds a Start menu entry and an
+uninstaller, and upgrades in place. User data in `%LOCALAPPDATA%\Fellowship Curator` is never
+touched by installs, upgrades or uninstalls.
+
+**Release through CI:** bump `__version__`, commit, then push a matching tag:
+
+```bash
+git tag v0.1.1
+git push origin v0.1.1
+```
+
+CI runs the tests, refuses a tag that doesn't match `__version__`, builds the installer and
+attaches it to a GitHub Release. The repo is private, so share the installer file directly
+(Drive/OneDrive) with anyone who doesn't have repo access.
+
+- The installer is unsigned: Windows SmartScreen shows "Windows protected your PC". Click
+  **More info → Run anyway**.
+- Release builds hide the developer-only *Sample* integration. Set
+  `FELLOWSHIP_SHOW_DEV_INTEGRATIONS=1` to show it.
+- To change the icon, replace `src/fellowship_curator/resources/icon.png` and run
+  `python packaging/make_icon.py` to regenerate `packaging/icon.ico`.
+- CI tests on Windows only, to stay within the free GitHub Actions minutes. Add
+  `ubuntu-latest` / `macos-latest` to the matrix in `.github/workflows/ci.yml` when needed.
