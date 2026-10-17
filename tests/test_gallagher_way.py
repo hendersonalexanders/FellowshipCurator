@@ -83,7 +83,7 @@ def test_no_time_means_all_day_and_dollar_badge(events: list[ScrapedEvent]) -> N
     first, second = _by_title(events, "WingOut Chicago")
     assert (first.start, first.end, first.all_day) == (date(2026, 9, 26), None, True)
     assert second.start == date(2026, 9, 27)
-    assert first.cost_text == "Paid – see event page"  # noqa: RUF001
+    assert first.cost_text == "Paid – see event page"
 
 
 def test_today_filter(data: dict[str, Any]) -> None:

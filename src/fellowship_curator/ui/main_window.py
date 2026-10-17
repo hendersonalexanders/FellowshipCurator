@@ -3,7 +3,7 @@
 import logging
 import sys
 
-from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QObject, QPoint, QRect, QSettings, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QDockWidget,
@@ -41,13 +41,15 @@ class _LogBridge(logging.Handler):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, repo: Repository, service: RunService) -> None:
+    def __init__(
+        self, repo: Repository, service: RunService, settings: QSettings | None = None
+    ) -> None:
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self._set_default_geometry(1600, 900)
 
         names = {iid: cls.display_name for iid, cls in service.registry.items()}
-        self.queue_view = QueueView(repo, names)
+        self.queue_view = QueueView(repo, names, settings or QSettings(APP_NAME, APP_NAME))
         self.accepted_view = AcceptedView(repo)
         self.integrations_view = IntegrationsView(service)
 

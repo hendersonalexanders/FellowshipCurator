@@ -28,7 +28,11 @@ _RANGE = rf"\s*(?:[{_DASHES}]|\bto\b|\bthrough\b|\bthru\b)\s*"
 _LIST = r"\s*(?:\band\b|&)\s*"
 _TIME = r"(?:noon|midnight|\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?)"
 
-_DAYS_AT_END = re.compile(rf"(?P<spec>{_ITEM}(?:(?:{_RANGE}|{_LIST}){_ITEM})*)\s*$", re.I)
+# After the first date, a bare day number borrows its month: "Oct. 4-5", "Oct. 30-2".
+_NEXT_ITEM = rf"(?:{_ITEM}|\b\d{{1,2}}\b)"
+_DAYS_AT_END = re.compile(
+    rf"(?P<spec>{_ITEM}(?:(?:{_RANGE}|{_LIST}){_NEXT_ITEM})*)\s*$", re.I
+)
 _SPLIT_DAYS = re.compile(rf"({_RANGE}|{_LIST})", re.I)
 _TIMES = re.compile(rf"^(?P<start>{_TIME})(?:{_RANGE}(?P<end>{_TIME}))?$", re.I)
 _TIME_TOKEN = re.compile(
@@ -62,6 +66,41 @@ def parse_when(text: str, published: date, section_day: date | None = None) -> l
     return occurrences
 
 
+# Stricter patterns for finding dates inside prose ("...open to the public Saturday and
+# Sunday"): full month/day names only, so words like "Mark 5" or "sun" don't match.
+_PROSE_MONTH = (
+    r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+    r"|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{1,2}\b"
+)
+_PROSE_DAY = r"\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b"
+_PROSE_DATES = re.compile(
+    rf"{_PROSE_MONTH}(?:(?:{_RANGE}|{_LIST})(?:{_PROSE_MONTH}|\d{{1,2}}\b))*", re.I
+)
+_PROSE_DAYS = re.compile(rf"{_PROSE_DAY}(?:(?:{_RANGE}|{_LIST}){_PROSE_DAY})*", re.I)
+
+
+def dates_mentioned(
+    text: str, published: date, within: timedelta = timedelta(days=21)
+) -> list[date]:
+    """Days an article says something happens, for prose without a when-line.
+
+    Tries explicit dates ("Oct. 17-18"), then weekdays ("Saturday and Sunday"), then
+    "this weekend". Only days from `published` to `published + within` count, so history
+    ("first held Oct. 3, 2011") can't sneak in.
+    """
+    window_end = published + within
+    for pattern in (_PROSE_DATES, _PROSE_DAYS):
+        for match in pattern.finditer(text):
+            days = sorted({d for occ in parse_when(match.group(), published) for d in occ.days})
+            days = [d for d in days if published <= d <= window_end]
+            if days:
+                return days
+    if re.search(r"\bthis weekend\b", text, re.I):
+        saturday = published + timedelta(days=(5 - published.weekday()) % 7)
+        return [saturday, saturday + timedelta(days=1)]
+    return []
+
+
 def _parse_segment(segment: str, published: date, section_day: date | None) -> Occurrence | None:
     days: list[date] = []
     time_text = segment
@@ -83,7 +122,10 @@ def _resolve_days(spec: str, published: date) -> list[date]:
     items, separators = parts[::2], parts[1::2]
     days: list[date] = []
     for i, item in enumerate(items):
-        day = _resolve_one(item.strip(), published)
+        if item.strip().isdigit():
+            day = _same_or_next_month(days[-1], int(item)) if days else None
+        else:
+            day = _resolve_one(item.strip(), published)
         if day is None:
             return []
         is_range_end = i > 0 and not re.fullmatch(_LIST, separators[i - 1], re.I)
@@ -95,6 +137,18 @@ def _resolve_days(spec: str, published: date) -> list[date]:
         else:
             days.append(day)
     return days
+
+
+def _same_or_next_month(previous: date, day_number: int) -> date | None:
+    """Day `day_number` in `previous`'s month, or the next month if that would go backwards."""
+    try:
+        candidate = previous.replace(day=day_number)
+        if candidate <= previous:
+            month = previous.month % 12 + 1
+            candidate = date(previous.year + (month == 1), month, day_number)
+    except ValueError:  # e.g. "Feb. 28-31"
+        return None
+    return candidate
 
 
 def _resolve_one(item: str, published: date) -> date | None:

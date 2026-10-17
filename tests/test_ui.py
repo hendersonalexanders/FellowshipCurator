@@ -2,18 +2,24 @@ from pathlib import Path
 
 import pytest
 from icalendar import Calendar
+from PySide6.QtCore import QSettings
 from pytestqt.qtbot import QtBot
 
 from fellowship_curator.integrations.sample import SampleIntegration
 from fellowship_curator.repository import Repository
 from fellowship_curator.runner import RunService
 from fellowship_curator.ui.main_window import MainWindow
+from fellowship_curator.ui.queue_view import Layout
 
 
 @pytest.fixture
-def window(qtbot: QtBot, repo: Repository, monkeypatch: pytest.MonkeyPatch) -> MainWindow:
+def window(
+    qtbot: QtBot, repo: Repository, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> MainWindow:
     monkeypatch.delenv("FELLOWSHIP_SAMPLE_VARIANT", raising=False)
-    win = MainWindow(repo, RunService(repo, {"sample": SampleIntegration}))
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    win = MainWindow(repo, RunService(repo, {"sample": SampleIntegration}), settings)
+    win.queue_view.set_layout(Layout.TABLE)
     qtbot.addWidget(win)
     return win
 
@@ -60,5 +66,5 @@ def test_update_shows_in_queue(
 
     monkeypatch.setenv("FELLOWSHIP_SAMPLE_VARIANT", "2")
     _run_sample(qtbot, window)  # sample has no cooldown, so no dialog
-    kinds = sorted(item.kind.value for item in window.queue_view.model._rows)
+    kinds = sorted(item.kind.value for item in window.queue_view.items())
     assert kinds == ["new", "updated"]
