@@ -40,6 +40,8 @@ class Integration(ABC):
     description: ClassVar[str] = ""
     min_interval: ClassVar[timedelta] = timedelta(days=3)
     enabled_by_default: ClassVar[bool] = True
+    # Developer tools (e.g. the offline Sample) are left out of packaged release builds.
+    dev_only: ClassVar[bool] = False
 
     @abstractmethod
     def fetch(self, ctx: RunContext) -> Iterable[ScrapedEvent]:

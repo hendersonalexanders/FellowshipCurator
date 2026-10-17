@@ -106,3 +106,29 @@ def test_polite_client_retries_once_on_5xx() -> None:
     with _client(httpx.MockTransport(handle)) as client:
         assert client.get_text("https://example.org/events") == "ok"
     assert calls.count("/events") == 2
+
+
+def test_sample_hidden_in_release_builds(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    from fellowship_curator.integrations import SHOW_DEV_ENV
+
+    monkeypatch.delenv(SHOW_DEV_ENV, raising=False)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)  # what PyInstaller sets
+    registry = discover()
+    assert "sample" not in registry
+    assert {"blockclub_chicago", "gallagher_way"} <= set(registry)
+
+    monkeypatch.setenv(SHOW_DEV_ENV, "1")
+    assert "sample" in discover()
+
+
+def test_sample_shown_when_running_from_source() -> None:
+    assert "sample" in discover()
+
+
+def test_app_icon_is_packaged_with_the_code() -> None:
+    from importlib.resources import files
+
+    icon = files("fellowship_curator").joinpath("resources/icon.png")
+    assert icon.is_file() and icon.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"

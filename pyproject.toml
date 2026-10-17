@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fellowship-curator"
-version = "0.1.0"
+dynamic = ["version"]  # single source of truth: __version__ in src/fellowship_curator/__init__.py
 description = "Collect events from modular scrapers, review them, and export a Google Calendar-importable .ics file."
 readme = "README.md"
 requires-python = ">=3.14"
@@ -25,6 +25,7 @@ dev = [
     "ruff>=0.16",
     "mypy>=2.0",
     "pyinstaller>=6.22",
+    "pillow>=11",  # packaging/make_icon.py
 ]
 
 [project.scripts]
@@ -33,6 +34,9 @@ fellowship-curator = "fellowship_curator.app:main"
 # Third-party integrations register here:
 # [project.entry-points."fellowship_curator.integrations"]
 # my_source = "my_package.module:MyIntegration"
+
+[tool.hatch.version]
+path = "src/fellowship_curator/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/fellowship_curator"]

@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from fellowship_curator import APP_NAME, __version__
-from fellowship_curator.paths import data_dir
+from fellowship_curator.paths import data_dir, log_path
 from fellowship_curator.repository import Repository
 from fellowship_curator.runner import RunService
 from fellowship_curator.ui.accepted_view import AcceptedView
@@ -105,10 +105,17 @@ class MainWindow(QMainWindow):
 
         help_menu = self.menuBar().addMenu("&Help")
         about = QAction(f"About {APP_NAME}", self)
-        about.triggered.connect(
-            lambda: QMessageBox.about(self, APP_NAME, f"{APP_NAME} {__version__}")
-        )
+        about.triggered.connect(self._show_about)
         help_menu.addAction(about)
+
+    def _show_about(self) -> None:
+        QMessageBox.about(
+            self,
+            f"About {APP_NAME}",
+            f"<b>{APP_NAME}</b> version {__version__}<br><br>"
+            f"Your events and settings are stored in:<br><code>{data_dir()}</code><br><br>"
+            f"Log file (useful when reporting a problem):<br><code>{log_path()}</code>",
+        )
 
     def _set_default_geometry(self, width: int, height: int) -> None:
         """Preferred size, shrunk to fit the screen (leaving a margin), centered."""

@@ -27,6 +27,7 @@ class SampleIntegration(Integration):
         "Demo events from a bundled HTML file. Set FELLOWSHIP_SAMPLE_VARIANT=2 to change them."
     )
     min_interval = timedelta(0)
+    dev_only = True
 
     def fetch(self, ctx: RunContext) -> Iterator[ScrapedEvent]:
         variant = "2" if os.environ.get("FELLOWSHIP_SAMPLE_VARIANT") == "2" else "1"
