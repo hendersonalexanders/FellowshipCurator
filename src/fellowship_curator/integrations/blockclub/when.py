@@ -55,11 +55,18 @@ class Occurrence:
 def parse_when(text: str, published: date, section_day: date | None = None) -> list[Occurrence]:
     """Occurrences described by `text`, or [] if any part of it can't be understood.
 
-    `section_day` (from a "Saturday" heading) is used when a segment names no day.
+    A segment that names no day borrows one: from the next segment that does ("3 p.m.,
+    7 p.m. Saturday" is two Saturday showings), else the previous one, else `section_day`
+    (from a "Saturday" heading). "Through Oct. 25" runs from the publish date to Oct. 25.
     """
+    pieces = [_split_segment(s, published) for s in re.split(r"\s*[;,]\s*", text.strip())]
     occurrences = []
-    for segment in re.split(r"\s*[;,]\s*", text.strip()):
-        occurrence = _parse_segment(segment, published, section_day)
+    for i, (days, time_text) in enumerate(pieces):
+        if not days:
+            later = next((d for d, _ in pieces[i + 1 :] if d), None)
+            earlier = next((d for d, _ in reversed(pieces[:i]) if d), None)
+            days = later or earlier or ([section_day] if section_day else [])
+        occurrence = _occurrence(days, time_text) if days else None
         if occurrence is None:
             return []
         occurrences.append(occurrence)
@@ -101,16 +108,25 @@ def dates_mentioned(
     return []
 
 
-def _parse_segment(segment: str, published: date, section_day: date | None) -> Occurrence | None:
+_THROUGH = re.compile(r"(?:^|\s)(?:now\s+)?(?:runs\s+)?(?:through|thru|until|till)$", re.I)
+
+
+def _split_segment(segment: str, published: date) -> tuple[list[date], str]:
+    """(days named in the segment, the time text before them). Days may be empty."""
     days: list[date] = []
     time_text = segment
     if match := _DAYS_AT_END.search(segment):
         days = _resolve_days(match["spec"], published)
         time_text = segment[: match.start()].strip()
-    if not days:
-        if section_day is None:
-            return None
-        days = [section_day]
+        if days and (through := _THROUGH.search(time_text)):
+            # "Through Oct. 25": already running, so from the publish date to that day.
+            start, end = min(published, days[-1]), days[-1]
+            days = [start + timedelta(days=n) for n in range((end - start).days + 1)]
+            time_text = time_text[: through.start()].strip()
+    return days, time_text
+
+
+def _occurrence(days: list[date], time_text: str) -> Occurrence | None:
     if not time_text:
         return Occurrence(tuple(days))
     match = _TIMES.match(time_text)

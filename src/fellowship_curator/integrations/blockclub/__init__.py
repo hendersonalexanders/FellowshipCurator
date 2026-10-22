@@ -34,6 +34,11 @@ from fellowship_curator.models import ScrapedEvent
 FEED_URL = "https://blockclubchicago.org/tag/things-to-do/feed/"
 FEED_PAGES = 6  # 10 posts each; a burst of guides once filled two whole pages
 FEED_MAX_AGE = timedelta(days=14)
+# The tag feed can miss a roundup (Oct 22, 2026: the new one wasn't in it). When its newest
+# roundup is older than this, the site-wide feed is checked for a newer one.
+SITE_FEED_URL = "https://blockclubchicago.org/feed/"
+SITE_FEED_PAGES = 3
+STALE_ROUNDUP = timedelta(days=6)
 LISTING_URL = "https://blockclubchicago.org/things-to-do/"
 MAX_ARTICLES = 2
 _DATED_LINK = re.compile(r"^https://blockclubchicago\.org/(\d{4})/(\d{2})/(\d{2})/[^/?#]+/?$")
@@ -53,6 +58,12 @@ class BlockClubChicago(Integration):
     def fetch(self, ctx: RunContext) -> Iterator[ScrapedEvent]:
         guides: list[str] = []  # Open House Chicago guides noticed along the way
         urls = self._roundups_from_feed(ctx, guides)
+        newest = max((d for u in urls if (d := published_on(u))), default=None)
+        if newest is None or newest < _today() - STALE_ROUNDUP:
+            # Probably a newer roundup out there that the tag feed doesn't list.
+            since = newest or _today() - FEED_MAX_AGE
+            newer = self._roundups_from_site_feed(ctx, since)
+            urls = list(dict.fromkeys(newer + urls))[:MAX_ARTICLES]
         if urls:
             articles = self._fetch_articles(ctx, urls)
         else:
@@ -130,6 +141,13 @@ class BlockClubChicago(Integration):
                 entries[0].published if entries else "-", len(roundups), roundups[:MAX_ARTICLES],
             )
             if roundups:
+                newest = max(e.published for e in entries if e.is_roundup)
+                newer = [
+                    f"{e.published} {e.title}" for e in entries
+                    if e.published > newest and not e.is_roundup and e.link not in guides
+                ]
+                if newer:  # a new roundup with an unexpected title would show up here
+                    ctx.log.info("Newer posts not recognised as roundups: %s", newer)
                 return roundups[:MAX_ARTICLES]
             if not entries or entries[-1].published < oldest_useful:
                 break
@@ -139,6 +157,30 @@ class BlockClubChicago(Integration):
             len(seen), titles.most_common(5),
         )
         return []
+
+    def _roundups_from_site_feed(self, ctx: RunContext, since: date) -> list[str]:
+        """Roundups published after `since` in the site-wide feed (every post, tagged or
+        not). Stops at the first page that reaches back to `since`."""
+        found: list[str] = []
+        for page in range(1, SITE_FEED_PAGES + 1):
+            ctx.check_cancelled()
+            url = SITE_FEED_URL if page == 1 else f"{SITE_FEED_URL}?paged={page}"
+            ctx.progress(f"Checking the site-wide feed for a newer roundup (page {page})")
+            try:
+                entries = feed_entries(ctx.http.get(url).content)
+            except (httpx.HTTPError, ET.ParseError) as exc:
+                ctx.log.warning("Site-wide feed unavailable at %s (%s)", url, exc)
+                break
+            newer = [e.link for e in entries if e.is_roundup and e.published > since.isoformat()]
+            found.extend(u for u in newer if u not in found)
+            ctx.log.info(
+                "Site-wide feed page %d: %d post(s) from %s to %s, %d newer roundup(s): %s",
+                page, len(entries), entries[-1].published if entries else "-",
+                entries[0].published if entries else "-", len(newer), newer,
+            )
+            if found or not entries or entries[-1].published <= since.isoformat():
+                break
+        return found
 
     def _articles_from_landing_page(self, ctx: RunContext, guides: list[str]) -> list[Article]:
         ctx.progress("Fetching things-to-do page")
@@ -199,6 +241,12 @@ def feed_entries(xml: bytes) -> list[FeedEntry]:
             title = " ".join((item.findtext("title") or "").split())
             entries[link] = FeedEntry(link, title, "-".join(m.groups()))
     return sorted(entries.values(), key=lambda e: e.published, reverse=True)
+
+
+def published_on(url: str) -> date | None:
+    """The date in a Block Club article URL (/2026/10/22/...)."""
+    m = _DATED_LINK.match(url)
+    return date(int(m[1]), int(m[2]), int(m[3])) if m else None
 
 
 def _title_shape(title: str) -> str:

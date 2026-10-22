@@ -12,6 +12,7 @@ Each event in the article body is laid out as:
 
 import logging
 import re
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -146,10 +147,15 @@ def _to_events(
     slug = _slug(raw.title)
     cost_min, cost_max = parse_cost(cost_text)
 
-    for start, end in _expand(occurrences):
-        start_day = start.date() if isinstance(start, datetime) else start
+    spans = list(_expand(occurrences))
+    per_day = Counter(_day_of(start) for start, _ in spans)
+    for start, end in spans:
+        start_day = _day_of(start)
+        external_id = f"{slug}:{start_day.isoformat()}"
+        if per_day[start_day] > 1 and isinstance(start, datetime):
+            external_id += f"T{start:%H%M}"  # several showings that day: keep each one
         yield ScrapedEvent(
-            external_id=f"{slug}:{start_day.isoformat()}",
+            external_id=external_id,
             title=raw.title,
             start=start,
             end=end,
@@ -182,6 +188,10 @@ def _expand(
             else:
                 end_day = day + timedelta(days=1) if occ.ends_next_day else day
                 yield start, datetime.combine(end_day, occ.end, tzinfo=TZ)
+
+
+def _day_of(value: date | datetime) -> date:
+    return value.date() if isinstance(value, datetime) else value
 
 
 def _consecutive(days: tuple[date, ...]) -> bool:

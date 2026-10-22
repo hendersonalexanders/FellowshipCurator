@@ -40,6 +40,29 @@ FRI, SAT, SUN = date(2026, 9, 25), date(2026, 9, 26), date(2026, 9, 27)
         ("Thursday", [Occurrence((PUBLISHED,))]),
         ("7 p.m. Oct. 3", [Occurrence((date(2026, 10, 3),), time(19))]),
         ("Sept. 26-Sept. 27", [Occurrence((SAT, SUN))]),
+        # Oct 2026 roundup: "Through Oct. 25" = already running, until that day.
+        ("Through Sept. 27", [Occurrence((PUBLISHED, FRI, SAT, SUN))]),
+        (
+            "Noon-5 p.m. through Sunday",
+            [Occurrence((PUBLISHED, FRI, SAT, SUN), time(12), time(17))],
+        ),
+        # Oct 2026 roundup: a time with no day borrows the next segment's day.
+        (
+            "7:30 p.m. Friday, 3 p.m., 7 p.m. Saturday, 3 p.m. Sunday",
+            [
+                Occurrence((FRI,), time(19, 30)),
+                Occurrence((SAT,), time(15)),
+                Occurrence((SAT,), time(19)),
+                Occurrence((SUN,), time(15)),
+            ],
+        ),
+        (
+            "Noon-5 p.m. Saturday, 1-4 p.m.",
+            [  # nothing after: borrow from before
+                Occurrence((SAT,), time(12), time(17)),
+                Occurrence((SAT,), time(13), time(16)),
+            ],
+        ),
         ("Sept. 26-27", [Occurrence((SAT, SUN))]),  # bare day borrows the month
         ("Sept. 30-2", [Occurrence((date(2026, 9, 30), date(2026, 10, 1), date(2026, 10, 2)))]),
         ("Sept. 26 and 28", [Occurrence((SAT, date(2026, 9, 28)))]),
@@ -177,6 +200,7 @@ def test_fetch_when_page_is_an_article(monkeypatch: pytest.MonkeyPatch) -> None:
     assert requested == [
         "https://blockclubchicago.org/robots.txt",
         blockclub.FEED_URL,
+        blockclub.SITE_FEED_URL,
         blockclub.LISTING_URL,
     ]
     # Friday-only events are in the past on Saturday; the Fri-Sun span is still current.
@@ -191,6 +215,7 @@ def test_fetch_when_page_is_a_listing(monkeypatch: pytest.MonkeyPatch) -> None:
     events, requested = _run(pages, monkeypatch)
     # Newest two roundups only; the non-roundup and the third-oldest are never requested.
     assert requested[2:] == [
+        blockclub.SITE_FEED_URL,
         blockclub.LISTING_URL,
         ARTICLE_URL,
         "https://blockclubchicago.org/2026/09/17/21-things-to-do-in-chicago-this-weekend/",
@@ -213,7 +238,11 @@ def test_landing_page_with_h3s_is_not_mistaken_for_an_article(
     # Regression: the real landing page has h3s in .entry-content but no publish date.
     pages = {blockclub.LISTING_URL: LANDING, ARTICLE_URL: FIXTURE.read_text("utf-8")}
     events, requested = _run(pages, monkeypatch)
-    assert requested[2:] == [blockclub.LISTING_URL, ARTICLE_URL]  # relative link resolved
+    assert requested[2:] == [
+        blockclub.SITE_FEED_URL,
+        blockclub.LISTING_URL,
+        ARTICLE_URL,
+    ]  # relative link resolved
     assert len(events) == 33 - 4
 
 
@@ -221,7 +250,7 @@ def test_meta_refresh_is_followed(monkeypatch: pytest.MonkeyPatch) -> None:
     refresh = f'<html><head><meta http-equiv="Refresh" content="0; url={ARTICLE_URL}"></head>'
     pages = {blockclub.LISTING_URL: refresh, ARTICLE_URL: FIXTURE.read_text("utf-8")}
     events, requested = _run(pages, monkeypatch)
-    assert requested[2:] == [blockclub.LISTING_URL, ARTICLE_URL]
+    assert requested[2:] == [blockclub.SITE_FEED_URL, blockclub.LISTING_URL, ARTICLE_URL]
     assert len(events) == 33 - 4
 
 
@@ -282,7 +311,12 @@ def test_feed_paging_stops_at_stale_posts(monkeypatch: pytest.MonkeyPatch) -> No
     }
     _events, requested = _run(pages, monkeypatch)
     # Posts from August can't hold a current roundup: no page 2, straight to the fallback.
-    assert requested[1:] == [blockclub.FEED_URL, blockclub.LISTING_URL, ARTICLE_URL]
+    assert requested[1:] == [
+        blockclub.FEED_URL,
+        blockclub.SITE_FEED_URL,
+        blockclub.LISTING_URL,
+        ARTICLE_URL,
+    ]
 
 
 def test_feed_paging_stops_at_the_end_of_the_feed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -295,6 +329,7 @@ def test_feed_paging_stops_at_the_end_of_the_feed(monkeypatch: pytest.MonkeyPatc
     assert requested[1:] == [
         blockclub.FEED_URL,
         f"{blockclub.FEED_URL}?paged=2",
+        blockclub.SITE_FEED_URL,
         blockclub.LISTING_URL,
         ARTICLE_URL,
     ]
@@ -307,7 +342,12 @@ def test_broken_feed_falls_back_to_landing_page(monkeypatch: pytest.MonkeyPatch)
         ARTICLE_URL: FIXTURE.read_text("utf-8"),
     }
     events, requested = _run(pages, monkeypatch)
-    assert requested[1:] == [blockclub.FEED_URL, blockclub.LISTING_URL, ARTICLE_URL]
+    assert requested[1:] == [
+        blockclub.FEED_URL,
+        blockclub.SITE_FEED_URL,
+        blockclub.LISTING_URL,
+        ARTICLE_URL,
+    ]
     assert len(events) == 33 - 4
 
 
@@ -418,3 +458,96 @@ def test_split_trailer(text: str, expected: tuple[str, str]) -> None:
     from fellowship_curator.integrations.blockclub.article import split_trailer
 
     assert split_trailer(text) == expected
+
+
+def test_several_showings_on_one_day_keep_separate_ids() -> None:
+    """Oct 2026: "3 p.m., 7 p.m. Saturday" must not collapse into one event."""
+    html = APPLE_FEST.replace("Apple Fest", "Black Latina The Play").replace(
+        "3-7 p.m. Friday, 9 a.m.-6 p.m. Saturday-Sunday",
+        "7:30 p.m. Friday, 3 p.m., 7 p.m. Saturday, 3 p.m. Sunday",
+    )
+    ids = [e.external_id for e in parse_article(html)]
+    assert ids == [
+        "black-latina-the-play:2026-10-02",
+        "black-latina-the-play:2026-10-03T1500",
+        "black-latina-the-play:2026-10-03T1900",
+        "black-latina-the-play:2026-10-04",
+    ]
+
+
+def test_through_date_listing_is_one_spanning_event() -> None:
+    html = APPLE_FEST.replace("Apple Fest", "Chicago International Film Festival").replace(
+        "3-7 p.m. Friday, 9 a.m.-6 p.m. Saturday-Sunday", "Through Oct. 25"
+    )
+    [event] = parse_article(html)
+    assert (event.start, event.end, event.all_day) == (date(2026, 10, 1), date(2026, 10, 25), True)
+
+
+# ---- Oct 22, 2026: the new roundup wasn't in the tag feed ----------------------------------
+
+NEW_ROUNDUP = (
+    "https://blockclubchicago.org/2026/10/22/"
+    "29-things-to-do-in-chicago-this-weekend-arts-in-the-dark-parade-pilsen-open-studios-and-more/"
+)
+LAST_WEEK = (
+    "https://blockclubchicago.org/2026/10/15/"
+    "26-things-to-do-in-chicago-this-weekend-fall-fun-chicago-open-house-and-more/"
+)
+
+
+def _run_on(today: date, pages: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    monkeypatch.setattr(blockclub, "_today", lambda: today)
+    requested: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        requested.append(url)
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\n")
+        return httpx.Response(200, text=pages[url]) if url in pages else httpx.Response(404)
+
+    client = PoliteClient(transport=httpx.MockTransport(handle), sleep=lambda _s: None)
+    ctx = RunContext(client, logging.getLogger("test"), lambda: False, lambda _m: None)
+    fetch_events(BlockClubChicago, ctx)
+    return requested
+
+
+def test_stale_tag_feed_finds_new_roundup_in_site_feed(monkeypatch: pytest.MonkeyPatch) -> None:
+    pages = {
+        blockclub.FEED_URL: _feed(LAST_WEEK),
+        blockclub.SITE_FEED_URL: _feed(
+            "https://blockclubchicago.org/2026/10/22/some-news-story/", NEW_ROUNDUP
+        ),
+        NEW_ROUNDUP: FIXTURE.read_text("utf-8"),
+        LAST_WEEK: FIXTURE.read_text("utf-8"),
+    }
+    requested = _run_on(date(2026, 10, 22), pages, monkeypatch)
+    # Newest first: the roundup the tag feed missed, then last week's.
+    assert requested[1:] == [blockclub.FEED_URL, blockclub.SITE_FEED_URL, NEW_ROUNDUP, LAST_WEEK]
+
+
+def test_fresh_tag_feed_skips_the_site_feed(monkeypatch: pytest.MonkeyPatch) -> None:
+    pages = {blockclub.FEED_URL: _feed(NEW_ROUNDUP), NEW_ROUNDUP: FIXTURE.read_text("utf-8")}
+    requested = _run_on(date(2026, 10, 23), pages, monkeypatch)
+    assert blockclub.SITE_FEED_URL not in requested
+
+
+def test_site_feed_paging_stops_at_known_roundup(monkeypatch: pytest.MonkeyPatch) -> None:
+    older = [f"https://blockclubchicago.org/2026/10/14/story-{n}/" for n in range(3)]
+    pages = {
+        blockclub.FEED_URL: _feed(LAST_WEEK),
+        blockclub.SITE_FEED_URL: _feed(*older),  # already older than last week's roundup
+        LAST_WEEK: FIXTURE.read_text("utf-8"),
+    }
+    requested = _run_on(date(2026, 10, 22), pages, monkeypatch)
+    assert f"{blockclub.SITE_FEED_URL}?paged=2" not in requested
+    assert requested[-1] == LAST_WEEK
+
+
+def test_new_roundup_url_and_title_are_recognised() -> None:
+    entry = blockclub.FeedEntry(
+        NEW_ROUNDUP,
+        "29 Things To Do In Chicago This Weekend: Arts In The Dark Parade, Pilsen Open Studios",
+        "2026-10-22",
+    )
+    assert entry.is_roundup
