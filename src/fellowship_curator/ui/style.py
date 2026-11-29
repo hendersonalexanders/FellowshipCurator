@@ -25,7 +25,7 @@ QTableView::item:selected {
 """
 
 
-class _RowTintDelegate(QStyledItemDelegate):
+class RowTintDelegate(QStyledItemDelegate):
     """Paints the model's BackgroundRole, which the stylesheet would otherwise ignore."""
 
     def paint(
@@ -64,7 +64,7 @@ def style_table(table: QTableView) -> None:
     table.setWordWrap(False)
     table.verticalHeader().hide()
     table.setStyleSheet(_TABLE_QSS)
-    table.setItemDelegate(_RowTintDelegate(table))
+    table.setItemDelegate(RowTintDelegate(table))
 
 
 def style_tree(tree: QTreeView) -> None:
@@ -73,4 +73,4 @@ def style_tree(tree: QTreeView) -> None:
     tree.setAllColumnsShowFocus(True)
     tree.setWordWrap(False)
     tree.setStyleSheet(_TREE_QSS)
-    tree.setItemDelegate(_RowTintDelegate(tree))
+    tree.setItemDelegate(RowTintDelegate(tree))

@@ -5,7 +5,9 @@
 ;
 ; Installs per user (no administrator prompt) into %LOCALAPPDATA%\Programs. The user's
 ; events and settings live in %LOCALAPPDATA%\Fellowship Curator, outside the install
-; folder, so upgrading or uninstalling never touches them.
+; folder, so upgrading or uninstalling never touches them. That includes downloaded LLM
+; models (models\ there, several GB): use "Delete download" in the app's Model setup, or
+; delete that folder by hand, to reclaim the space.
 
 #define AppName "Fellowship Curator"
 #define AppExe "Fellowship Curator.exe"
@@ -47,6 +49,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [InstallDelete]
 ; Clear the previous version's bundled libraries so stale files don't linger after upgrades.
 Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\engine"
 
 [Files]
 Source: "..\dist\{#AppName}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

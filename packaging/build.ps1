@@ -1,5 +1,6 @@
 # Build the Windows installer locally:  powershell -ExecutionPolicy Bypass -File packaging\build.ps1
-# Steps: PyInstaller bundle -> smoke test -> Inno Setup installer in dist\.
+# Steps: fetch the LLM engine -> PyInstaller bundle -> add the engine -> smoke tests ->
+# Inno Setup installer in dist\.
 # Needs the dev dependencies (pip install -e ".[dev]") and Inno Setup 6.
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -10,8 +11,23 @@ if (-not (Test-Path $python)) { $python = "python" }
 $version = & $python -c "import fellowship_curator; print(fellowship_curator.__version__)"
 Write-Host "Building Fellowship Curator $version"
 
+# The llama.cpp engine for LLM Parsing (pinned version, checksum-verified; skipped if present).
+& $python packaging\fetch_engine.py
+if ($LASTEXITCODE -ne 0) { throw "Fetching the LLM engine failed" }
+
 & $python -m PyInstaller --noconfirm packaging\fellowship_curator.spec
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
+
+# The engine sits next to the .exe (not inside _internal), where the app looks for it.
+$bundle = "dist\Fellowship Curator"
+Copy-Item -Recurse -Force engine "$bundle\engine"
+# It prints its version to stderr, which PowerShell 5.1 turns into errors under "Stop".
+$ErrorActionPreference = "Continue"
+$engineOutput = & "$bundle\engine\llama-server.exe" --version 2>&1 | ForEach-Object { "$_" }
+$engineExit = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
+if ($engineExit -ne 0) { throw "The bundled LLM engine doesn't run: $engineOutput" }
+Write-Host "Bundled LLM engine: $($engineOutput | Select-Object -First 1)"
 
 # Smoke test: the packaged app starts, finds its integrations, and quits.
 $env:FELLOWSHIP_SMOKE_TEST = "1"

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fellowship_curator.llm.service import LlmService
 from fellowship_curator.models import ScrapedEvent
 from fellowship_curator.runner import IntegrationInfo, RunService
 from fellowship_curator.ui.format import format_timedelta
@@ -27,9 +28,10 @@ class IntegrationsView(QWidget):
     changed = Signal()
     status_message = Signal(str)
 
-    def __init__(self, service: RunService) -> None:
+    def __init__(self, service: RunService, llm: LlmService | None = None) -> None:
         super().__init__()
         self._service = service
+        self._llm = llm
         self._worker: FetchWorker | None = None
         self._ids: list[str] = []
 
@@ -158,7 +160,7 @@ class IntegrationsView(QWidget):
             if not ids:
                 return
 
-        worker = FetchWorker([self._service.registry[i] for i in ids])
+        worker = FetchWorker([self._service.registry[i] for i in ids], self._llm)
         worker.signals.progress.connect(self._on_progress)
         worker.signals.succeeded.connect(self._on_succeeded)
         worker.signals.failed.connect(self._on_failed)

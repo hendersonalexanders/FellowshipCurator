@@ -37,7 +37,10 @@ on Windows) as a single SQLite file.
    - Filter bar: search (`Ctrl+F`, every word must match title, location, cost or source),
      source, New/Updated, date window and *Free only*. Click headers to sort; right-click a
      header to show or hide columns. Layout and hidden columns are remembered.
-3. **Accepted**: press **Export .ics**. "Pending changes only" (the default) writes only
+3. **LLM Parsing**: turns an image of an event list (a flyer, a social media post, a
+   screenshot of a page) into events, using an AI model that runs on this computer. See
+   [LLM Parsing](#llm-parsing) below.
+4. **Accepted**: press **Export .ics**. "Pending changes only" (the default) writes only
    events that are new or changed since the last export, and "All accepted" writes everything.
    Import the file in Google Calendar under *Settings → Import & export*.
 
@@ -51,6 +54,46 @@ event instead of adding a duplicate.
 Caveats:
 - Importing into a different calendar always creates copies.
 - If you delete an imported event in Google, Google may refuse to re-import its UID.
+
+## LLM Parsing
+
+Everything runs locally and costs nothing: the installer bundles the
+[llama.cpp](https://github.com/ggml-org/llama.cpp) engine (MIT, Vulkan build, so it works
+with NVIDIA, AMD and Intel graphics and falls back to the processor), and the model is
+downloaded once, on first use, into `%LOCALAPPDATA%\Fellowship Curator\models`.
+
+**First visit: Model setup.** The tab shows this computer's processor, memory and graphics,
+recommends a model, downloads it (resumable, checked against a pinned SHA-256), then runs a
+quick speed check on a made-up flyer to pick the fastest place to run it. Afterwards the tab
+opens on parsing, with **Model setup…** one click away (to switch models, pick the graphics
+card or processor by hand, re-run the speed check, or delete a download).
+
+| Model (Qwen3-VL, Apache 2.0) | Picked when | Download | Accuracy in testing |
+|---|---|---|---|
+| 8B (Large) | Graphics card with 10 GB+ | 5.8 GB | 100% of events found, 99% of dates right |
+| 4B (Standard) | Graphics card with 6 GB+, or 16 GB+ of memory | 3.0 GB | 97% found, 94% dates |
+| 2B (Light) | Less than that | 1.6 GB | 88% found, 68% dates |
+
+Accuracy is from a bake-off against 179 hand-checked events across 7 real event-list
+images (Gemma 4 E2B/E4B were also tried and did worse on dates). On a graphics card an image
+takes seconds; on the processor alone, roughly 1–3 minutes for a small flyer and 5–15 for a
+long list, depending on the computer.
+
+**Parsing.** Open, paste (`Ctrl+V`) or drop an image, set **Dates relative to** (usually the
+day the post was published: listings rarely give the year), and press **Parse**. Very tall
+screenshots are read in overlapping parts. Pasted text works too.
+
+**The preview** is editable before anything reaches the Review Queue: double-click a cell to
+fix it (calendar for dates, "7pm" or "19:30" for times), untick events you don't want, and
+use **Duplicate** for an event listed on several dates. Red rows (no title, no date, end
+before start) must be fixed or unticked before sending. Amber rows are worth a look: a date
+far from the reference date, or an event that looks like one already in the queue or
+accepted (those start unticked). **Send to Review Queue** adds them under the source
+*LLM Parsing*. Parsing the same image again updates those events rather than duplicating
+them.
+
+The engine starts when needed, listens on `127.0.0.1` only, and stops after 10 idle minutes
+to free memory. Its log is `llm-engine.log` next to the app log.
 
 ## Writing an integration
 
@@ -77,6 +120,22 @@ class CityParks(Integration):
   URL). If it changes, the event looks like a new one.
 - Datetimes must be timezone-aware (`ZoneInfo`). A bare `date` means an all-day event.
 - `integrations/helpers.py` has `parse_cost`, `parse_when`, and `clean_text`.
+- For sources that only publish events as images (or as text too irregular to parse),
+  use the local model through `ctx.llm`. It blocks for seconds to minutes, which is fine
+  in `fetch` (it runs in a worker thread):
+
+  ```python
+  if ctx.llm is None or not ctx.llm.ready:
+      ctx.log.warning("LLM parsing isn't set up; skipping the flyer")
+  else:
+      drafts = ctx.llm.extract_image(png_bytes, reference=published_on)  # or extract_text
+      yield from ctx.llm.to_events(drafts, tz=TZ, source_label="Spring flyer",
+                                   id_prefix="city-parks-flyer")
+  ```
+
+  `to_events` drops drafts missing a title or date (no one is there to fix them), and its
+  ids are stable for the same title, date and time, so a re-run updates rather than
+  duplicates.
 - See `integrations/sample/` for a complete example. Run the app with
   `FELLOWSHIP_SAMPLE_VARIANT=2` to simulate the source changing.
 
@@ -90,7 +149,9 @@ The version lives in one place: `__version__` in `src/fellowship_curator/__init_
 powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 ```
 
-This builds the PyInstaller bundle, smoke-tests it, and writes
+This fetches the pinned llama.cpp engine into `engine/` (`packaging/fetch_engine.py`,
+checksum-verified, kept between builds; a source checkout uses it from there too), builds
+the PyInstaller bundle with the engine beside the .exe, smoke-tests both, and writes
 `dist\FellowshipCurator-Setup-<version>.exe`. The installer installs per user (no admin
 prompt) into `%LOCALAPPDATA%\Programs\Fellowship Curator`, adds a Start menu entry and an
 uninstaller, and upgrades in place. User data in `%LOCALAPPDATA%\Fellowship Curator` is never
@@ -99,8 +160,8 @@ touched by installs, upgrades or uninstalls.
 **Release through CI:** bump `__version__`, commit, then push a matching tag:
 
 ```bash
-git tag v0.1.1
-git push origin v0.1.1
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 CI runs the tests, refuses a tag that doesn't match `__version__`, builds the installer and
@@ -111,6 +172,9 @@ attaches it to a GitHub Release. The repo is private, so share the installer fil
   **More info → Run anyway**.
 - Release builds hide the developer-only *Sample* integration. Set
   `FELLOWSHIP_SHOW_DEV_INTEGRATIONS=1` to show it.
+- To update llama.cpp, change `RELEASE` and `SHA256` in `packaging/fetch_engine.py` (Windows
+  builds are attached to llama.cpp's numbered `bNNNNN` releases), delete `engine/`, rebuild,
+  and run a parse and the speed check before releasing.
 - To change the icon, replace `src/fellowship_curator/resources/icon.png` and run
   `python packaging/make_icon.py` to regenerate `packaging/icon.ico`.
 - CI tests on Windows only, to stay within the free GitHub Actions minutes. Add

@@ -25,3 +25,10 @@ def log_path() -> Path:
 
 def default_export_dir() -> Path:
     return Path(user_documents_dir())
+
+
+def models_dir() -> Path:
+    """Downloaded LLM weights (several GB), kept with the user's data, not the install."""
+    path = data_dir() / "models"
+    path.mkdir(exist_ok=True)
+    return path

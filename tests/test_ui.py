@@ -6,6 +6,7 @@ from PySide6.QtCore import QSettings
 from pytestqt.qtbot import QtBot
 
 from fellowship_curator.integrations.sample import SampleIntegration
+from fellowship_curator.llm.service import LlmService
 from fellowship_curator.repository import Repository
 from fellowship_curator.runner import RunService
 from fellowship_curator.ui.main_window import MainWindow
@@ -18,7 +19,8 @@ def window(
 ) -> MainWindow:
     monkeypatch.delenv("FELLOWSHIP_SAMPLE_VARIANT", raising=False)
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
-    win = MainWindow(repo, RunService(repo, {"sample": SampleIntegration}), settings)
+    llm = LlmService(tmp_path / "models", tmp_path / "llm.json", engine=None)
+    win = MainWindow(repo, RunService(repo, {"sample": SampleIntegration}), settings, llm)
     win.queue_view.set_layout(Layout.TABLE)
     qtbot.addWidget(win)
     return win
