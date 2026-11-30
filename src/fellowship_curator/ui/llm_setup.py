@@ -92,6 +92,17 @@ QProgressBar { border: none; border-radius: 3px; background: palette(mid); }
 QProgressBar::chunk { border-radius: 3px; background: rgb(%s); }
 """
 _MUTED = "color: palette(placeholder-text);"
+# The way out of setup once a model is ready: big, in the accent color.
+_START_QSS = """
+QPushButton {
+    background: palette(highlight); color: palette(highlighted-text);
+    border: none; border-radius: 6px; padding: 12px 20px;
+    font-size: 15px; font-weight: bold;
+}
+QPushButton:hover { background: palette(highlight); border: 2px solid palette(light); }
+QPushButton:pressed { padding-top: 13px; padding-bottom: 11px; }
+QPushButton:disabled { background: palette(mid); color: palette(placeholder-text); }
+"""
 
 # Content width follows the window: this share of it, within these bounds.
 _WIDTH_SHARE = 0.85
@@ -304,8 +315,14 @@ class SetupPage(QWidget):
         self.progress_label = _AutoLabel()
         self.result_label = _AutoLabel()
         self.result_label.setTextFormat(Qt.TextFormat.RichText)
-        self.back_btn = QPushButton("Back to parsing")
+        self.back_btn = QPushButton("Start parsing  →")
+        self.back_btn.setStyleSheet(_START_QSS)
+        self.back_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.back_btn.setMinimumHeight(52)
         self.back_btn.clicked.connect(self.done.emit)
+        self.start_caption = QLabel()
+        self.start_caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.start_caption.setStyleSheet(_MUTED)
         status = QVBoxLayout(self.status_box)
         for step_row in self.steps.values():
             status.addWidget(step_row)
@@ -337,8 +354,6 @@ class SetupPage(QWidget):
         tips.setWordWrap(True)
         tips.setTextFormat(Qt.TextFormat.RichText)
         status.addWidget(tips)
-        status.addSpacing(6)
-        status.addWidget(self.back_btn, 0, Qt.AlignmentFlag.AlignRight)
 
         left = QWidget()
         left_layout = QVBoxLayout(left)
@@ -346,6 +361,9 @@ class SetupPage(QWidget):
         left_layout.setSpacing(12)
         left_layout.addWidget(self.hardware_box)
         left_layout.addWidget(self.status_box)
+        left_layout.addSpacing(4)
+        left_layout.addWidget(self.back_btn)
+        left_layout.addWidget(self.start_caption)
         left_layout.addStretch(1)
 
         # -- right column: models
@@ -583,7 +601,8 @@ class SetupPage(QWidget):
             step.set(Step.DONE, f"<b>Ready:</b> {spec.display_name} on {where}.{timing}")
         else:
             step.set(Step.PENDING, "Ready to parse")
-        self.back_btn.setText("Start parsing →" if estimate is not None else "Back to parsing")
+        if self._service.ready and spec:
+            self.start_caption.setText(f"Using {spec.display_name} on {where}")
         used = sum(download.partial_bytes(self._service.models_root, m) for m in MODELS)
         self.storage_label.setText(
             f"Models are kept in {self._service.models_root} ({_gb(used)} used), "
@@ -606,6 +625,7 @@ class SetupPage(QWidget):
         self.speed_btn.setEnabled(not busy and in_use)
         self.delete_btn.setEnabled(not busy and (downloaded or partial > 0))
         self.back_btn.setVisible(self._service.ready)
+        self.start_caption.setVisible(self._service.ready)
         self.back_btn.setEnabled(not busy)
         for card in self.cards.values():
             card.setEnabled(not busy)
