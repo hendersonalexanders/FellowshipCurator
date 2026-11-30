@@ -1,4 +1,4 @@
-"""Top-level window: Review Queue | Accepted | Integrations, plus a log panel."""
+"""Top-level window: Review Queue | Accepted | LLM Parsing | Integrations, plus a log panel."""
 
 import logging
 import sys
@@ -14,11 +14,15 @@ from PySide6.QtWidgets import (
 )
 
 from fellowship_curator import APP_NAME, __version__
+from fellowship_curator.llm.service import LlmService
 from fellowship_curator.paths import data_dir, log_path
 from fellowship_curator.repository import Repository
 from fellowship_curator.runner import RunService
 from fellowship_curator.ui.accepted_view import AcceptedView
 from fellowship_curator.ui.integrations_view import IntegrationsView
+from fellowship_curator.ui.llm_view import SOURCE_ID as LLM_SOURCE_ID
+from fellowship_curator.ui.llm_view import SOURCE_NAME as LLM_SOURCE_NAME
+from fellowship_curator.ui.llm_view import LlmView
 from fellowship_curator.ui.queue_view import QueueView
 
 
@@ -42,26 +46,34 @@ class _LogBridge(logging.Handler):
 
 class MainWindow(QMainWindow):
     def __init__(
-        self, repo: Repository, service: RunService, settings: QSettings | None = None
+        self,
+        repo: Repository,
+        service: RunService,
+        settings: QSettings | None = None,
+        llm: LlmService | None = None,
     ) -> None:
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self._set_default_geometry(1600, 900)
 
         names = {iid: cls.display_name for iid, cls in service.registry.items()}
+        names[LLM_SOURCE_ID] = LLM_SOURCE_NAME
+        llm = llm or LlmService.for_app()
         self.queue_view = QueueView(repo, names, settings or QSettings(APP_NAME, APP_NAME))
         self.accepted_view = AcceptedView(repo)
-        self.integrations_view = IntegrationsView(service)
+        self.llm_view = LlmView(llm, repo)
+        self.integrations_view = IntegrationsView(service, llm)
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self.queue_view, "")
         self.tabs.addTab(self.accepted_view, "")
+        self.tabs.addTab(self.llm_view, "LLM Parsing")
         self.tabs.addTab(self.integrations_view, "Integrations")
         self.setCentralWidget(self.tabs)
 
-        for view in (self.queue_view, self.accepted_view, self.integrations_view):
+        for view in (self.queue_view, self.accepted_view, self.llm_view, self.integrations_view):
             view.changed.connect(self.refresh)
-        for view in (self.accepted_view, self.integrations_view):
+        for view in (self.accepted_view, self.llm_view, self.integrations_view):
             view.status_message.connect(self._status)
 
         self._build_log_dock()
@@ -164,5 +176,6 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:
         if self.integrations_view.is_running():
             self.integrations_view.cancel_and_wait()
+        self.llm_view.shutdown()
         logging.getLogger().removeHandler(self._log_bridge)
         super().closeEvent(event)

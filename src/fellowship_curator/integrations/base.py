@@ -5,10 +5,13 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from fellowship_curator.integrations.http import PoliteClient
 from fellowship_curator.models import ScrapedEvent
+
+if TYPE_CHECKING:
+    from fellowship_curator.llm.service import LlmService
 
 
 class RunCancelled(Exception):
@@ -21,6 +24,9 @@ class RunContext:
     log: logging.Logger
     is_cancelled: Callable[[], bool]
     progress: Callable[[str], None]
+    # Local-model parsing for images or text normal parsing can't handle. None when the
+    # app runs without it (tests); otherwise check `ctx.llm.ready` or catch LlmUnavailable.
+    llm: LlmService | None = None
 
     def check_cancelled(self) -> None:
         if self.is_cancelled():

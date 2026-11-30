@@ -102,9 +102,9 @@ def _raw_events(body: LexborNode) -> Iterator[_RawEvent]:
             if current:
                 yield current
             current = _RawEvent(clean_text(node.text()), section, [])
-        elif node.tag == "p" and current is not None:
-            if clean_text(node.text()).strip("_ "):  # skip separator lines
-                current.paragraphs.append(node)
+        elif (node.tag == "p" and current is not None
+              and clean_text(node.text()).strip("_ ")):  # skip separator lines
+            current.paragraphs.append(node)
     if current:
         yield current
 

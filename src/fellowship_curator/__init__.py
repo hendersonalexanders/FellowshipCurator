@@ -1,5 +1,5 @@
 """Fellowship Curator: scrape, review, and export events to an iCalendar file."""
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 APP_NAME = "Fellowship Curator"
 APP_SLUG = "fellowship-curator"
