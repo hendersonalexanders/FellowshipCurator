@@ -20,7 +20,15 @@ class LlmSettings:
     model_id: str | None = None
     device: str = CPU  # "Vulkan0", ... or CPU
     device_name: str = ""  # to re-find the device if its number changes
-    seconds_per_event: float | None = None  # from the last speed check, for time estimates
+    # From the last speed check, for time estimates: writing time per event, and reading
+    # time for a typical image.
+    seconds_per_event: float | None = None
+    image_seconds: float | None = None
+
+    def estimate(self, events: int) -> float | None:
+        if self.seconds_per_event is None:
+            return None
+        return (self.image_seconds or 0) + events * self.seconds_per_event
 
     @property
     def model(self) -> ModelSpec | None:

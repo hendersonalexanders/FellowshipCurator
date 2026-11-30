@@ -39,6 +39,9 @@ class ModelSpec:
     weights: ModelFile
     projector: ModelFile  # the vision part ("mmproj")
     blurb: str
+    # Bake-off: share of 179 hand-checked events found, and found with the right dates.
+    found_pct: int = 0
+    dates_pct: int = 0
 
     @property
     def folder(self) -> str:
@@ -73,6 +76,8 @@ MODELS: tuple[ModelSpec, ...] = (
         ),
         blurb="Fastest and smallest. Misses more events and gets more dates wrong, "
               "so expect to fix more in the preview.",
+        found_pct=88,
+        dates_pct=68,
     ),
     ModelSpec(
         id="qwen3vl-4b",
@@ -89,6 +94,8 @@ MODELS: tuple[ModelSpec, ...] = (
             "30ba2c7dd3127a4561b6cba9d13d0f711c91bdb38742e2f56d73c8cb596bd06d",
         ),
         blurb="Good balance. Rarely misses an event; occasionally misreads a date.",
+        found_pct=97,
+        dates_pct=94,
     ),
     ModelSpec(
         id="qwen3vl-8b",
@@ -105,6 +112,8 @@ MODELS: tuple[ModelSpec, ...] = (
             "c6ba85508d82f42590e6eb77d5340369ab6fecf107a7561d809523d8aa5f3bfd",
         ),
         blurb="Most accurate. Best with a graphics card that has 10 GB or more.",
+        found_pct=100,
+        dates_pct=99,
     ),
 )
 
@@ -115,6 +124,30 @@ BY_ID = {m.id: m for m in MODELS}
 _GPU_NEEDS = {"qwen3vl-2b": 3 * GB, "qwen3vl-4b": 6 * GB, "qwen3vl-8b": 10 * GB}
 # System memory to run on the processor without starving the rest of the computer.
 _RAM_NEEDS = {"qwen3vl-2b": 6 * GB, "qwen3vl-4b": 14 * GB, "qwen3vl-8b": 24 * GB}
+
+
+# Seconds to read a 30-event list, measured on a fast desktop (RTX 3090 Ti / Ryzen 9 7950X).
+# Typical computers are slower, so estimates span this to 3x it.
+_GPU_SECONDS = {"qwen3vl-2b": 10, "qwen3vl-4b": 18, "qwen3vl-8b": 25}
+_CPU_SECONDS = {"qwen3vl-2b": 110, "qwen3vl-4b": 340, "qwen3vl-8b": 370}
+SLOWER_COMPUTER = 3
+
+
+def runs_on_gpu(spec: ModelSpec, hw: Hardware) -> bool:
+    gpu = hw.best_dedicated_gpu
+    return gpu is not None and gpu.memory >= _GPU_NEEDS[spec.id]
+
+
+def rough_estimate(spec: ModelSpec, hw: Hardware) -> tuple[float, float]:
+    """(fastest, slowest) likely seconds for a 30-event list on this computer, before a
+    speed check has measured it."""
+    base = (_GPU_SECONDS if runs_on_gpu(spec, hw) else _CPU_SECONDS)[spec.id]
+    return base, base * SLOWER_COMPUTER
+
+
+def needs(spec: ModelSpec) -> str:
+    return (f"Runs best with {_GPU_NEEDS[spec.id] / GB:.0f} GB of video memory, or "
+            f"{_RAM_NEEDS[spec.id] / GB:.0f} GB of memory without a graphics card")
 
 
 @dataclass(frozen=True, slots=True)

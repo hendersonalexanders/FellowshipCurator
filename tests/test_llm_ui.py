@@ -176,6 +176,10 @@ def test_tab_starts_on_setup_until_a_model_is_ready(
     assert "Recommended: Qwen3-VL 4B" in view.setup_page.recommend_label.text()
     assert view.setup_page.selected_model().id == "qwen3vl-4b"
     assert view.setup_page.device_combo.currentData() == "Vulkan0"
+    card = view.setup_page.cards["qwen3vl-4b"]
+    assert card.badge_texts() == ["★ Recommended"]
+    assert "for a 30-event list on this computer" in card.expect_label.text()
+    assert view.setup_page.steps["download"].state.name == "PENDING"
 
     ready = LlmView(FakeLlm(tmp_path / "b", []), repo)
     qtbot.addWidget(ready)

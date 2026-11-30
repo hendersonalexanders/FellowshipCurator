@@ -315,3 +315,15 @@ def test_download_cancel_and_delete(tmp_path: Path) -> None:
         download.download_model(tmp_path, spec, lambda d, t: None, cancel, _server(BLOBS, []))
     download.delete_model(tmp_path, spec)
     assert not (tmp_path / spec.folder).exists()
+
+
+def test_time_estimates() -> None:
+    from fellowship_curator.llm.catalog import rough_estimate
+
+    big_gpu = _hw(32, (Gpu("Vulkan0", "RTX", 24 * GIB, False),))
+    low, high = rough_estimate(BY_ID["qwen3vl-8b"], big_gpu)
+    assert low < 60 and high == low * 3
+    cpu_low, _ = rough_estimate(BY_ID["qwen3vl-8b"], _hw(32))
+    assert cpu_low > low * 5  # the processor is much slower than a graphics card
+    assert LlmSettings().estimate(30) is None
+    assert LlmSettings(seconds_per_event=0.5, image_seconds=2).estimate(30) == 17
