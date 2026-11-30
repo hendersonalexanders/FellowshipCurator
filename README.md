@@ -79,9 +79,16 @@ images (Gemma 4 E2B/E4B were also tried and did worse on dates). On a graphics c
 takes seconds; on the processor alone, roughly 1–3 minutes for a small flyer and 5–15 for a
 long list, depending on the computer.
 
-**Parsing.** Open, paste (`Ctrl+V`) or drop an image, set **Dates relative to** (usually the
-day the post was published: listings rarely give the year), and press **Parse**. Very tall
-screenshots are read in overlapping parts. Pasted text works too.
+**Parsing.** **Open…** one or more images (`Ctrl+O`), or use its arrow for **Folder of
+images…**; you can also paste (`Ctrl+V`) or drop images or a whole folder onto the tab. Set
+**Dates relative to** (usually the day the posts were published: listings rarely give the
+year) and press **Parse**. Several images are read one after another, each one's events
+appearing in the preview as soon as it's done; a list on the left shows each image's
+status, and selecting a preview row shows the image it came from. An event that appears in
+two images (e.g. "part 1" and "part 2" posts) is flagged and unticked the second time. Cancel
+stops after the current image and keeps what's been read; **Parse** again picks up the rest
+(and retries any that failed). Very tall screenshots are read in overlapping parts. Pasted
+text works too.
 
 **The preview** is editable before anything reaches the Review Queue: double-click a cell to
 fix it (calendar for dates, "7pm" or "19:30" for times), untick events you don't want, and

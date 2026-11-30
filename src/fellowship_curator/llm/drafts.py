@@ -37,6 +37,8 @@ class DraftEvent:
     include: bool = True
     # Set by the preview: why this looks like an event already in the app (or "").
     duplicate_of: str = field(default="", compare=False)
+    # Set by the preview: which loaded image (or text) this was read from.
+    origin: str = field(default="", compare=False)
 
     def copy(self) -> DraftEvent:
         return replace(self)

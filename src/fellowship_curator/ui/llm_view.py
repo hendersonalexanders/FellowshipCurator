@@ -1,5 +1,7 @@
-"""The LLM Parsing tab: drop in an image (or paste text), let the local model read the
-events, fix anything it got wrong in the preview, then send them to the Review Queue.
+"""The LLM Parsing tab: open images (one, several, or a whole folder) or paste text, let
+the local model read the events, fix anything it got wrong in the preview, then send them
+to the Review Queue. Images are read one after another; each one's events appear in the
+preview as soon as it's done.
 
 Until a model is downloaded the tab shows Model setup instead; afterwards setup is one
 button away.
@@ -10,8 +12,10 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime
+from enum import StrEnum
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -21,6 +25,7 @@ from PySide6.QtCore import (
     QIODevice,
     QItemSelectionModel,
     QMimeData,
+    QSize,
     Qt,
     QThreadPool,
     QTimer,
@@ -31,6 +36,7 @@ from PySide6.QtGui import (
     QDragEnterEvent,
     QDropEvent,
     QGuiApplication,
+    QIcon,
     QImage,
     QKeySequence,
     QPixmap,
@@ -45,6 +51,9 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -52,6 +61,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QStackedWidget,
     QTableView,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -78,6 +88,7 @@ SOURCE_ID = "llm-parsing"
 SOURCE_NAME = "LLM Parsing"
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
 _FALLBACK_TZ = "America/Chicago"
+BATCH_CONFIRM_AT = 10  # parsing more images than this at once asks first
 
 
 def _qdate(d: date) -> QDate:
@@ -95,18 +106,60 @@ def _start_day(event: ScrapedEvent) -> date:
     return event.start.date() if isinstance(event.start, datetime) else event.start
 
 
-def mark_duplicates(drafts: list[DraftEvent], repo: Repository) -> None:
-    """Flag (and untick) drafts that look like events already in the queue or accepted."""
-    existing: list[tuple[str, date, str]] = [
-        (item.version.data.title, _start_day(item.version.data), "Review Queue")
+def mark_duplicates(
+    drafts: list[DraftEvent], repo: Repository, preview: Sequence[DraftEvent] = ()
+) -> None:
+    """Flag (and untick) drafts that look like events already in the queue, accepted, or
+    already in the preview from another image (e.g. overlapping "part 1" / "part 2" posts)."""
+    existing: list[tuple[str, date | None, str]] = []
+    existing += [
+        (item.version.data.title, _start_day(item.version.data), "already in the Review Queue")
         for item in repo.pending_queue()
-    ] + [(a.data.title, _start_day(a.data), "Accepted list") for a in repo.accepted()]
+    ]
+    existing += [(a.data.title, _start_day(a.data), "already in the Accepted list")
+                 for a in repo.accepted()]
+    existing += [(d.title, d.start_date, f"also read from {d.source_label or 'another image'}")
+                 for d in preview]
     for draft in drafts:
         for title, day, where in existing:
             if same_event(draft.title, draft.start_date, title, day):
-                draft.duplicate_of = f"Looks like “{title}”, already in the {where}"
+                draft.duplicate_of = f"Looks like “{title}”, {where}"
                 draft.include = False
                 break
+
+
+class InputState(StrEnum):
+    PENDING = "Not parsed yet"
+    RUNNING = "Parsing…"
+    DONE = "Done"
+    FAILED = "Failed"
+
+
+@dataclass(slots=True)
+class ParseInput:
+    """One thing to parse: an image (from a file or the clipboard) or pasted text."""
+
+    key: str
+    name: str
+    data: bytes | None = None
+    text: str | None = None
+    state: InputState = InputState.PENDING
+    detail: str = ""  # "12 events", or why it failed
+
+    @property
+    def stem(self) -> str:
+        return Path(self.name).stem
+
+
+def image_files(folder: Path) -> list[Path]:
+    """The images directly inside `folder`, in name order."""
+    try:
+        return sorted(
+            (p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES),
+            key=lambda p: p.name.casefold(),
+        )
+    except OSError:
+        return []
 
 
 class _ImagePane(QScrollArea):
@@ -126,8 +179,8 @@ class _ImagePane(QScrollArea):
         self._pixmap = None
         self.label.setPixmap(QPixmap())
         self.label.setText(
-            "<p style='margin-top:40px'>Drop an image of an event list here,<br>"
-            "paste one with <b>Ctrl+V</b>, or click <b>Open image…</b></p>"
+            "<p style='margin-top:40px'>Drop images of event lists (or a folder of them) "
+            "here,<br>paste one with <b>Ctrl+V</b>, or click <b>Open…</b></p>"
             "<p>Flyers, social media posts and screenshots of web pages all work.</p>"
         )
 
@@ -162,16 +215,35 @@ class ParsePage(QWidget):
         super().__init__()
         self._service = service
         self._repo = repo
-        self._image: bytes | None = None
-        self._text: str | None = None
+        self._inputs: list[ParseInput] = []
+        self._seen: dict[str, ParseInput] = {}  # every input this session, to show row origins
+        self._items: dict[str, QListWidgetItem] = {}
+        self._next_key = 0
         self._task: BackgroundTask | None = None
+        self._batch: list[ParseInput] = []
+        self._batch_size = 0
+        self._batch_found = 0
+        self._batch_done = 0
+        self._batch_failed: list[ParseInput] = []
+        self._stopping = False
         self._started = 0.0
         self._progress_text = ""
         self.setAcceptDrops(True)
 
         # -- input bar
-        self.open_btn = QPushButton("Open image…")
-        self.open_btn.clicked.connect(self._browse)
+        self.open_btn = QToolButton()
+        self.open_btn.setText("Open…")
+        self.open_btn.setToolTip("Open one or more images (Ctrl+O), or a whole folder of them")
+        self.open_btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self.open_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.open_btn.setMinimumHeight(28)
+        open_menu = QMenu(self.open_btn)
+        self.open_images_action = open_menu.addAction("Images…", self._browse_images)
+        self.open_images_action.setShortcut(QKeySequence.StandardKey.Open)
+        self.open_folder_action = open_menu.addAction("Folder of images…", self._browse_folder)
+        self.open_btn.setMenu(open_menu)
+        self.open_btn.clicked.connect(self._browse_images)
+        self.addAction(self.open_images_action)  # Ctrl+O works anywhere on the page
         self.paste_btn = QPushButton("Paste")
         self.paste_btn.setToolTip("Paste an image (or text) from the clipboard (Ctrl+V)")
         self.paste_btn.clicked.connect(self.paste)
@@ -184,7 +256,10 @@ class ParsePage(QWidget):
         )
         self.source_edit = QLineEdit()
         self.source_edit.setPlaceholderText("e.g. Chicago events IG, Nov list")
-        self.source_edit.setToolTip("Optional. Noted in each event's details.")
+        self.source_edit.setToolTip(
+            "Optional. Noted in each event's details. With several images, each event also "
+            "notes which image it came from."
+        )
         self.parse_btn = QPushButton("Parse")
         self.parse_btn.setDefault(True)
         self.parse_btn.clicked.connect(self.parse)
@@ -208,13 +283,23 @@ class ParsePage(QWidget):
         bar.addWidget(self.model_label)
         bar.addWidget(self.setup_btn)
 
-        # -- left: what's being parsed
+        # -- left: what's being parsed (a list when there are several, and the viewer)
+        self.input_list = QListWidget()
+        self.input_list.setIconSize(QSize(48, 48))
+        self.input_list.setUniformItemSizes(True)
+        self.input_list.currentItemChanged.connect(self._list_selection_changed)
+        self.input_list.hide()
         self.image_pane = _ImagePane()
         self.text_view = QPlainTextEdit()
         self.text_view.setPlaceholderText("Pasted text to parse")
         self.input_stack = QStackedWidget()
         self.input_stack.addWidget(self.image_pane)
         self.input_stack.addWidget(self.text_view)
+        left = QSplitter(Qt.Orientation.Vertical)
+        left.addWidget(self.input_list)
+        left.addWidget(self.input_stack)
+        left.setStretchFactor(1, 1)
+        left.setSizes([220, 700])
 
         # -- right: preview
         self.progress_label = QLabel()
@@ -274,8 +359,9 @@ class ParsePage(QWidget):
         row_buttons.addWidget(self.blocked_label)
         row_buttons.addWidget(self.send_btn)
 
-        hint = QLabel("Check each row against the image. Double-click a cell to fix it; "
-                      "untick events you don't want. Red rows need fixing before sending.")
+        hint = QLabel("Check each row against the image (selecting a row shows the image it "
+                      "came from). Double-click a cell to fix it; untick events you don't "
+                      "want. Red rows need fixing before sending.")
         hint.setWordWrap(True)
         right = QWidget()
         right_layout = QVBoxLayout(right)
@@ -287,7 +373,7 @@ class ParsePage(QWidget):
         right_layout.addLayout(row_buttons)
 
         splitter = QSplitter()
-        splitter.addWidget(self.input_stack)
+        splitter.addWidget(left)
         splitter.addWidget(right)
         splitter.setStretchFactor(1, 1)
         splitter.setSizes([500, 1100])
@@ -314,38 +400,125 @@ class ParsePage(QWidget):
         d = self.reference_edit.date()
         return date(d.year(), d.month(), d.day())
 
+    @property
+    def inputs(self) -> list[ParseInput]:
+        return list(self._inputs)
+
+    def _new_input(self, name: str, data: bytes | None = None,
+                   text: str | None = None) -> ParseInput:
+        self._next_key += 1
+        item = ParseInput(f"input-{self._next_key}", name, data, text)
+        self._seen[item.key] = item
+        return item
+
+    def _set_inputs(self, inputs: list[ParseInput], source: str | None) -> None:
+        """Replace what's loaded (the preview keeps any rows already read)."""
+        self._inputs = inputs
+        self._items.clear()
+        self.input_list.blockSignals(True)
+        self.input_list.clear()
+        for item in inputs:
+            row = QListWidgetItem()
+            if item.data is not None:
+                image = QImage.fromData(item.data)
+                row.setIcon(QIcon(QPixmap.fromImage(image.scaled(
+                    48, 48, Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation))))
+            row.setData(Qt.ItemDataRole.UserRole, item.key)
+            self.input_list.addItem(row)
+            self._items[item.key] = row
+            self._refresh_item(item)
+        self.input_list.blockSignals(False)
+        self.input_list.setVisible(len(inputs) > 1)
+        if source is not None:
+            self.source_edit.setText(source)
+        if inputs:
+            self._show_input(inputs[0])
+        self._update_buttons()
+
+    def _refresh_item(self, item: ParseInput) -> None:
+        if row := self._items.get(item.key):
+            status = item.state.value if not item.detail else (
+                item.detail if item.state is InputState.DONE else f"Failed: {item.detail}")
+            row.setText(f"{item.name}\n{status}")
+            row.setToolTip(f"{item.name}: {status}")
+
+    def _show_input(self, item: ParseInput) -> None:
+        if item.text is not None:
+            self.text_view.setPlainText(item.text)
+            self.input_stack.setCurrentWidget(self.text_view)
+        elif item.data is not None:
+            self.image_pane.show_image(QImage.fromData(item.data))
+            self.input_stack.setCurrentWidget(self.image_pane)
+        if (row := self._items.get(item.key)) and self.input_list.currentItem() is not row:
+            self.input_list.blockSignals(True)
+            self.input_list.setCurrentItem(row)
+            self.input_list.blockSignals(False)
+
+    def _list_selection_changed(self, current: QListWidgetItem | None) -> None:
+        if current is not None:
+            key = current.data(Qt.ItemDataRole.UserRole)
+            if key in self._seen:
+                self._show_input(self._seen[key])
+
     def load_image_bytes(self, data: bytes, name: str = "") -> bool:
-        image = QImage.fromData(data)
-        if image.isNull():
+        if QImage.fromData(data).isNull():
             self.status_message.emit(f"Couldn't read {name or 'that'} as an image.")
             return False
-        self._image, self._text = data, None
-        self.image_pane.show_image(image)
-        self.input_stack.setCurrentWidget(self.image_pane)
-        if name:
-            self.source_edit.setText(Path(name).stem)
-        self._update_buttons()
+        self._set_inputs([self._new_input(name or "Pasted image", data)],
+                         Path(name).stem if name else "")
         return True
 
     def load_text(self, text: str) -> None:
-        self._image, self._text = None, text
-        self.text_view.setPlainText(text)
-        self.input_stack.setCurrentWidget(self.text_view)
-        self._update_buttons()
+        self._set_inputs([self._new_input("Pasted text", text=text)], None)
 
     def load_file(self, path: Path) -> bool:
-        try:
-            data = path.read_bytes()
-        except OSError as exc:
-            self.status_message.emit(f"Couldn't open {path.name}: {exc}")
-            return False
-        return self.load_image_bytes(data, path.name)
+        return self.load_files([path])
 
-    def _browse(self) -> None:
+    def load_files(self, paths: list[Path], source: str | None = None) -> bool:
+        """Load images to parse; unreadable files are skipped (and reported)."""
+        loaded, skipped = [], []
+        for path in paths:
+            try:
+                data = path.read_bytes()
+            except OSError:
+                skipped.append(path.name)
+                continue
+            if QImage.fromData(data).isNull():
+                skipped.append(path.name)
+                continue
+            loaded.append(self._new_input(path.name, data))
+        if skipped:
+            self.status_message.emit(f"Skipped {len(skipped)} file(s) that aren't readable "
+                                     f"images: {', '.join(skipped[:5])}")
+        if not loaded:
+            return False
+        if source is None:
+            source = loaded[0].stem if len(loaded) == 1 else paths[0].parent.name
+        self._set_inputs(loaded, source)
+        if len(loaded) > 1:
+            self.progress_label.setText(f"{len(loaded)} images loaded. Press Parse to read "
+                                        "them all.")
+        return True
+
+    def load_folder(self, folder: Path) -> bool:
+        files = image_files(folder)
+        if not files:
+            self.status_message.emit(f"No images found in {folder.name or folder}.")
+            return False
+        return self.load_files(files, source=folder.name)
+
+    def _browse_images(self) -> None:
         patterns = " ".join(f"*{s}" for s in sorted(IMAGE_SUFFIXES))
-        name, _ = QFileDialog.getOpenFileName(self, "Open image", "", f"Images ({patterns})")
-        if name:
-            self.load_file(Path(name))
+        names, _ = QFileDialog.getOpenFileNames(
+            self, "Open images", "", f"Images ({patterns})")
+        if names:
+            self.load_files([Path(n) for n in names])
+
+    def _browse_folder(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Open a folder of images")
+        if folder:
+            self.load_folder(Path(folder))
 
     def _paste_shortcut(self) -> None:
         focus = QGuiApplication.focusObject()
@@ -361,28 +534,33 @@ class ParsePage(QWidget):
     def load_mime(self, mime: QMimeData | None) -> bool:
         if mime is None:
             return False
+        paths = [Path(u.toLocalFile()) for u in mime.urls() if u.isLocalFile()]
+        folders = [p for p in paths if p.is_dir()]
+        files = [p for p in paths if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES]
+        for folder in folders:
+            files += image_files(folder)
+        if files:
+            source = folders[0].name if len(folders) == 1 and len(paths) == 1 else None
+            return self.load_files(files, source)
         if mime.hasImage():
             image = QImage(mime.imageData())
             if not image.isNull():
                 buffer = QBuffer()
                 buffer.open(QIODevice.OpenModeFlag.WriteOnly)
                 image.save(buffer, "PNG")  # type: ignore[call-overload]  # stub says bytes; runtime wants str
-                self.source_edit.clear()
                 return self.load_image_bytes(bytes(buffer.data().data()))
-        for url in mime.urls():
-            path = Path(url.toLocalFile())
-            if path.suffix.lower() in IMAGE_SUFFIXES and path.is_file():
-                return self.load_file(path)
-        if mime.hasText() and mime.text().strip():
+        if mime.hasText() and mime.text().strip() and not paths:
             self.load_text(mime.text())
             return True
-        self.status_message.emit("Nothing to paste: copy an image or some text first.")
+        self.status_message.emit("Nothing to use: copy or drop images, a folder, or text.")
         return False
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         mime = event.mimeData()
         if mime.hasImage() or any(
-            Path(u.toLocalFile()).suffix.lower() in IMAGE_SUFFIXES for u in mime.urls()
+            Path(u.toLocalFile()).is_dir()
+            or Path(u.toLocalFile()).suffix.lower() in IMAGE_SUFFIXES
+            for u in mime.urls()
         ):
             event.acceptProposedAction()
 
@@ -396,39 +574,84 @@ class ParsePage(QWidget):
         if self.is_busy():
             return
         if self.input_stack.currentWidget() is self.text_view:
-            self._text = self.text_view.toPlainText()
-        if not self._image and not (self._text and self._text.strip()):
+            for item in self._inputs:  # parse the text as edited
+                if item.text is not None:
+                    item.text = self.text_view.toPlainText()
+        todo = [i for i in self._inputs if i.state is not InputState.DONE]
+        todo = todo or list(self._inputs)  # everything parsed already: read it all again
+        todo = [i for i in todo if i.data is not None or (i.text and i.text.strip())]
+        if not todo:
             self.status_message.emit("Open, paste or drop an image first.")
             return
         if reason := self._service.unavailable_reason():
             QMessageBox.information(self, "LLM Parsing", reason)
             return
-        service, reference = self._service, self.reference_date
-        image, text = self._image, self._text
-        label = self.source_edit.text().strip()
+        if len(todo) > BATCH_CONFIRM_AT and not self._confirm_batch(len(todo)):
+            return
+        for item in todo:
+            item.state, item.detail = InputState.PENDING, ""
+            self._refresh_item(item)
+        self._batch, self._batch_size = todo, len(todo)
+        self._batch_found, self._batch_done, self._batch_failed = 0, 0, []
+        self._stopping = False
+        self._started = time.monotonic()
+        self._timer.start()
+        self._parse_next()
+
+    def _confirm_batch(self, count: int) -> bool:
+        per_image = self._service.settings().estimate(30)
+        estimate = (f" On this computer that's roughly {count * per_image / 60:.0f} minutes "
+                    "for long lists, less for small flyers." if per_image else "")
+        return QMessageBox.question(
+            self, "Parse images",
+            f"Parse {count} images?{estimate} Events appear in the preview as each image "
+            "finishes, and you can cancel at any time.",
+        ) == QMessageBox.StandardButton.Yes
+
+    def _label_for(self, item: ParseInput) -> str:
+        base = self.source_edit.text().strip()
+        if len(self._inputs) <= 1:
+            return base
+        return f"{base} – {item.stem}" if base else item.stem
+
+    def _parse_next(self) -> None:
+        if self._stopping or not self._batch:
+            self._batch_finished()
+            return
+        item = self._batch.pop(0)
+        item.state = InputState.RUNNING
+        self._refresh_item(item)
+        self._show_input(item)
+        number = self._batch_size - len(self._batch)
+        prefix = f"Image {number} of {self._batch_size} ({item.name}): " \
+            if self._batch_size > 1 else ""
+        service, reference, label = self._service, self.reference_date, self._label_for(item)
+        data, text = item.data, item.text
 
         def work(cancel: threading.Event, progress: Callable[[str], None]) -> list[DraftEvent]:
-            if image is not None:
-                drafts = service.extract_image(image, reference, cancel, progress)
+            def report(message: str) -> None:
+                progress(prefix + message)
+
+            if data is not None:
+                drafts = service.extract_image(data, reference, cancel, report)
             else:
-                drafts = service.extract_text(text or "", reference, cancel, progress)
+                drafts = service.extract_text(text or "", reference, cancel, report)
             for draft in drafts:
                 draft.source_label = label
+                draft.origin = item.key
             return drafts
 
-        task = BackgroundTask(work, "LLM parse")
+        task = BackgroundTask(work, f"LLM parse of {item.name}")
         task.deliver_to(
             self,
-            succeeded=self._parsed,
+            succeeded=lambda drafts: self._parsed_one(item, drafts),
             progress=self._on_progress,
-            failed=self._failed,
-            cancelled=lambda: self._finish("Cancelled."),
+            failed=lambda error: self._failed_one(item, error),
+            cancelled=lambda: self._cancelled_one(item),
             done=self._task_done,
         )
         self._task = task
-        self._started = time.monotonic()
-        self._on_progress("Starting…")
-        self._timer.start()
+        self._on_progress(prefix + "Starting…")
         self._update_buttons()
         QThreadPool.globalInstance().start(task)
 
@@ -440,40 +663,70 @@ class ParsePage(QWidget):
         elapsed = int(time.monotonic() - self._started)
         self.progress_label.setText(f"{self._progress_text}  ({elapsed // 60}:{elapsed % 60:02d})")
 
-    def _parsed(self, drafts: object) -> None:
+    def _parsed_one(self, item: ParseInput, drafts: object) -> None:
         assert isinstance(drafts, list)
-        mark_duplicates(drafts, self._repo)
+        mark_duplicates(drafts, self._repo, self.model.drafts)
         first_new = self.model.rowCount()
         self.model.append(drafts)
+        item.state, item.detail = InputState.DONE, f"{len(drafts)} events"
+        self._refresh_item(item)
+        self._batch_found += len(drafts)
+        self._batch_done += 1
+        if drafts and first_new == 0:
+            self.table.selectRow(0)
+
+    def _failed_one(self, item: ParseInput, error: str) -> None:
+        item.state, item.detail = InputState.FAILED, error
+        self._refresh_item(item)
+        self._batch_failed.append(item)
+
+    def _cancelled_one(self, item: ParseInput) -> None:
+        item.state, item.detail = InputState.PENDING, ""
+        self._refresh_item(item)
+        self._stopping = True
+
+    def _task_done(self) -> None:
+        self._task = None
+        self._parse_next()
+
+    def _batch_finished(self) -> None:
+        self._timer.stop()
         seconds = time.monotonic() - self._started
+        done = self._batch_done
+        drafts = self.model.drafts
         dupes = sum(1 for d in drafts if d.duplicate_of)
-        flagged = sum(1 for d in drafts if d.problems())
+        flagged = sum(1 for d in drafts if d.include and d.problems())
         notes = []
         if dupes:
             notes.append(f"{dupes} look like events you already have (unticked)")
         if flagged:
             notes.append(f"{flagged} need fixing")
         extra = f"; {', '.join(notes)}" if notes else ""
-        self._finish(f"Found {len(drafts)} events in {seconds:.0f} s{extra}.")
-        if drafts:
-            self.table.selectRow(first_new)
-            self.table.scrollTo(self.model.index(first_new, 0))
-
-    def _failed(self, error: str) -> None:
-        self._finish("Parsing failed.")
-        QMessageBox.warning(self, "Parsing failed", error)
-
-    def _finish(self, message: str) -> None:
-        self._timer.stop()
+        what = f"{done} of {self._batch_size} images" if self._batch_size > 1 else "the image"
+        took = f"{seconds / 60:.0f} min" if seconds >= 90 else f"{seconds:.0f} s"
+        if self._stopping:
+            message = f"Cancelled. Read {what}: {self._batch_found} events{extra}."
+        elif done == 0 and self._batch_failed:
+            message = "Parsing failed."
+        elif self._batch_size > 1:
+            message = f"Read {what}: found {self._batch_found} events in {took}{extra}."
+        else:
+            message = f"Found {self._batch_found} events in {took}{extra}."
         self.progress_label.setText(message)
-
-    def _task_done(self) -> None:
-        self._task = None
-        self._timer.stop()
+        self._batch = []
         self._update_buttons()
+        if self._batch_failed:
+            lines = "\n".join(f"• {i.name}: {i.detail}" for i in self._batch_failed[:10])
+            QMessageBox.warning(
+                self, "Parsing failed",
+                lines if self._batch_size == 1 else
+                f"{len(self._batch_failed)} of {self._batch_size} images couldn't be read:\n\n"
+                f"{lines}\n\nPress Parse to try them again.",
+            )
 
     def _cancel(self) -> None:
         if self._task:
+            self._stopping = True
             self._task.cancel()
             self._progress_text = "Cancelling…"
             self._tick()
@@ -482,6 +735,8 @@ class ParsePage(QWidget):
         return self._task is not None
 
     def cancel_and_wait(self) -> None:
+        self._stopping = True
+        self._batch = []
         if self._task:
             self._task.cancel()
             QThreadPool.globalInstance().waitForDone(15_000)
@@ -504,6 +759,8 @@ class ParsePage(QWidget):
             widget.blockSignals(False)
         issues = (draft.problems() + draft.warnings(self.reference_date)) if draft else []
         self.issues_label.setText("⚠ " + "  ·  ".join(issues) if issues else "")
+        if draft and draft.origin in self._seen and not self.is_busy():
+            self._show_input(self._seen[draft.origin])  # the image this row was read from
         self._update_buttons()
 
     def _edit_selected(self, field: str, value: str) -> None:
@@ -514,8 +771,12 @@ class ParsePage(QWidget):
     def _add_row(self) -> None:
         rows = self._selected_rows()
         row = rows[-1] + 1 if rows else self.model.rowCount()
-        day = self.model.draft(rows[-1]).start_date if rows else self.reference_date
-        self.model.insert(row, DraftEvent(start_date=day, source_label=self.source_edit.text()))
+        near = self.model.draft(rows[-1]) if rows else None
+        self.model.insert(row, DraftEvent(
+            start_date=near.start_date if near else self.reference_date,
+            source_label=near.source_label if near else self.source_edit.text(),
+            origin=near.origin if near else "",
+        ))
         self.table.selectRow(row)
         self.table.edit(self.model.index(row, TITLE))
 
@@ -545,7 +806,8 @@ class ParsePage(QWidget):
         ) != QMessageBox.StandardButton.Yes:
             return
         self.model.set_drafts([])
-        self._image = self._text = None
+        self._seen.clear()
+        self._set_inputs([], None)
         self.image_pane.show_hint()
         self.input_stack.setCurrentWidget(self.image_pane)
         self.progress_label.clear()
@@ -583,15 +845,20 @@ class ParsePage(QWidget):
 
     def _update_buttons(self) -> None:
         busy = self.is_busy()
-        has_input = bool(self._image or self._text or
-                         self.input_stack.currentWidget() is self.text_view)
+        has_input = bool(self._inputs)
         self.parse_btn.setEnabled(not busy and has_input)
+        todo = sum(1 for i in self._inputs if i.state is not InputState.DONE)
+        count = todo or len(self._inputs)
+        self.parse_btn.setText(f"Parse {count} images" if count > 1 else "Parse")
         self.cancel_btn.setVisible(busy)
         self.setup_btn.setEnabled(not busy)
+        self.open_btn.setEnabled(not busy)
+        self.open_images_action.setEnabled(not busy)
+        self.paste_btn.setEnabled(not busy)
         rows = self._selected_rows()
         self.duplicate_btn.setEnabled(bool(rows))
         self.delete_btn.setEnabled(bool(rows))
-        self.clear_btn.setEnabled(self.model.rowCount() > 0 or has_input)
+        self.clear_btn.setEnabled(not busy and (self.model.rowCount() > 0 or has_input))
         blocked = len(self.model.blocked())
         ready = sum(1 for d in self.model.included() if not d.problems())
         self.blocked_label.setText(

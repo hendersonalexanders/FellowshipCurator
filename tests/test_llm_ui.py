@@ -195,3 +195,112 @@ def test_main_window_tab_order(qtbot: QtBot, repo: Repository, tmp_path: Path) -
     qtbot.addWidget(win)
     names = [win.tabs.tabText(i).split(" (")[0] for i in range(win.tabs.count())]
     assert names == ["Review Queue", "Accepted", "LLM Parsing", "Integrations"]
+
+
+# ---- several images at once -----------------------------------------------------------
+
+
+class BatchLlm(FakeLlm):
+    """Reads each test image's pixel color as its "content"."""
+
+    def __init__(self, tmp: Path, by_color: dict[str, list[DraftEvent] | Exception]) -> None:
+        super().__init__(tmp, [])
+        self.by_color = by_color
+
+    def extract_image(
+        self, data: bytes, reference: date, cancel: threading.Event | None = None,
+        progress: Callable[[str], None] | None = None,
+    ) -> list[DraftEvent]:
+        color = QImage.fromData(data).pixelColor(0, 0).name()
+        result = self.by_color[color]
+        if isinstance(result, Exception):
+            raise result
+        return [d.copy() for d in result]
+
+
+def _write_image(path: Path, color: str) -> Path:
+    image = QImage(200, 100, QImage.Format.Format_RGB888)
+    image.fill(QColor(color))
+    image.save(str(path))
+    return path
+
+
+def _batch_page(qtbot: QtBot, repo: Repository, tmp_path: Path,
+                by_color: dict[str, list[DraftEvent] | Exception]) -> ParsePage:
+    page = ParsePage(BatchLlm(tmp_path / "llm", by_color), repo, today=lambda: date(2026, 11, 1))
+    qtbot.addWidget(page)
+    return page
+
+
+def test_folder_parses_every_image_in_order(
+    qtbot: QtBot, repo: Repository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "november posts"
+    folder.mkdir()
+    _write_image(folder / "b-part2.png", "#00ff00")
+    _write_image(folder / "a-part1.bmp", "#ff0000")
+    (folder / "notes.txt").write_text("not an image", encoding="utf-8")
+    (folder / "broken.png").write_bytes(b"not really a png")
+    smash = DraftEvent(title="Pumpkin Smash", start_date=date(2026, 11, 7))
+    fest = DraftEvent(title="Comedy Fest", start_date=date(2026, 11, 5))
+    page = _batch_page(qtbot, repo, tmp_path, {
+        "#ff0000": [smash, fest],
+        "#00ff00": [smash.copy(), DraftEvent(title="Vjosa Market", start_date=date(2026, 11, 14))],
+    })
+
+    assert page.load_folder(folder)
+    assert [i.name for i in page.inputs] == ["a-part1.bmp", "b-part2.png"]  # broken one skipped
+    assert page.source_edit.text() == "november posts"
+    assert page.input_list.isVisibleTo(page) and page.parse_btn.text() == "Parse 2 images"
+
+    page.parse()
+    qtbot.waitUntil(lambda: not page.is_busy() and "Read 2 of 2" in page.progress_label.text(),
+                    timeout=5000)
+    titles = [d.title for d in page.model.drafts]
+    assert titles == ["Pumpkin Smash", "Comedy Fest", "Pumpkin Smash", "Vjosa Market"]
+    repeat = page.model.draft(2)  # the same event in both posts
+    assert not repeat.include and "also read from november posts – a-part1" in repeat.duplicate_of
+    assert page.model.draft(3).source_label == "november posts – b-part2"
+    assert all(i.detail == "2 events" for i in page.inputs)
+
+    # Selecting a row shows the image it came from.
+    page.table.selectRow(3)
+    assert page.input_list.currentItem().text().startswith("b-part2.png")
+    page.table.selectRow(0)
+    assert page.input_list.currentItem().text().startswith("a-part1.bmp")
+
+
+def test_a_failing_image_doesnt_stop_the_rest(
+    qtbot: QtBot, repo: Repository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    warnings: list[str] = []
+    monkeypatch.setattr("fellowship_curator.ui.llm_view.QMessageBox.warning",
+                        lambda _parent, _title, text: warnings.append(text))
+    files = [_write_image(tmp_path / "1.png", "#ff0000"), _write_image(tmp_path / "2.png",
+                                                                        "#0000ff")]
+    page = _batch_page(qtbot, repo, tmp_path, {
+        "#ff0000": RuntimeError("The computer ran out of memory"),
+        "#0000ff": [DraftEvent(title="Vjosa Market", start_date=date(2026, 11, 14))],
+    })
+    assert page.load_files(files)
+    page.parse()
+    qtbot.waitUntil(lambda: not page.is_busy() and bool(warnings), timeout=5000)
+    assert [d.title for d in page.model.drafts] == ["Vjosa Market"]
+    assert "1 of 2 images couldn't be read" in warnings[0] and "1.png" in warnings[0]
+    assert page.parse_btn.text() == "Parse"  # only the failed one is left to try again
+
+
+def test_dropping_a_folder_loads_its_images(
+    qtbot: QtBot, repo: Repository, tmp_path: Path
+) -> None:
+    from PySide6.QtCore import QUrl
+
+    folder = tmp_path / "flyers"
+    folder.mkdir()
+    for n, color in enumerate(("#ff0000", "#00ff00", "#0000ff")):
+        _write_image(folder / f"{n}.png", color)
+    page = _batch_page(qtbot, repo, tmp_path, {})
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(folder))])
+    assert page.load_mime(mime)
+    assert len(page.inputs) == 3 and page.source_edit.text() == "flyers"
