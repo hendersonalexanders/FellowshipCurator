@@ -417,11 +417,14 @@ class ParsePage(QWidget):
             return drafts
 
         task = BackgroundTask(work, "LLM parse")
-        task.signals.progress.connect(self._on_progress)
-        task.signals.succeeded.connect(self._parsed)
-        task.signals.failed.connect(self._failed)
-        task.signals.cancelled.connect(lambda: self._finish("Cancelled."))
-        task.signals.done.connect(self._task_done)
+        task.deliver_to(
+            self,
+            succeeded=self._parsed,
+            progress=self._on_progress,
+            failed=self._failed,
+            cancelled=lambda: self._finish("Cancelled."),
+            done=self._task_done,
+        )
         self._task = task
         self._started = time.monotonic()
         self._on_progress("Starting…")

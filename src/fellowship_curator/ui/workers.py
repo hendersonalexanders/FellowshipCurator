@@ -97,6 +97,26 @@ class BackgroundTask(QRunnable):
     def cancel(self) -> None:
         self.cancel_event.set()
 
+    def deliver_to(
+        self,
+        owner: QObject,
+        *,
+        succeeded: Callable[[object], None],
+        progress: Callable[[str], None] | None = None,
+        failed: Callable[[str], None] | None = None,
+        cancelled: Callable[[], None] | None = None,
+        done: Callable[[], None] | None = None,
+    ) -> None:
+        """Connect the results to `owner`'s handlers. They're received by a helper object
+        that's a child of `owner`, so results still in flight when the owner is closed are
+        dropped by Qt instead of reaching widgets that no longer exist."""
+        relay = _Relay(owner, succeeded, progress, failed, cancelled, done)
+        self.signals.progress.connect(relay.on_progress)
+        self.signals.succeeded.connect(relay.on_succeeded)
+        self.signals.failed.connect(relay.on_failed)
+        self.signals.cancelled.connect(relay.on_cancelled)
+        self.signals.done.connect(relay.on_done)
+
     def run(self) -> None:
         try:
             result = self._work(self.cancel_event, self.signals.progress.emit)
@@ -116,3 +136,40 @@ class BackgroundTask(QRunnable):
 
 
 _CANCEL_NAMES = {"Cancelled", "RunCancelled", "DownloadCancelled"}
+
+
+class _Relay(QObject):
+    def __init__(
+        self,
+        owner: QObject,
+        succeeded: Callable[[object], None],
+        progress: Callable[[str], None] | None,
+        failed: Callable[[str], None] | None,
+        cancelled: Callable[[], None] | None,
+        done: Callable[[], None] | None,
+    ) -> None:
+        super().__init__(owner)
+        self._succeeded, self._progress, self._failed = succeeded, progress, failed
+        self._cancelled, self._done = cancelled, done
+
+    def on_progress(self, message: str) -> None:
+        if self._progress:
+            self._progress(message)
+
+    def on_succeeded(self, result: object) -> None:
+        self._succeeded(result)
+
+    def on_failed(self, error: str) -> None:
+        if self._failed:
+            self._failed(error)
+
+    def on_cancelled(self) -> None:
+        if self._cancelled:
+            self._cancelled()
+
+    def on_done(self) -> None:
+        try:
+            if self._done:
+                self._done()
+        finally:
+            self.deleteLater()  # one task, one relay

@@ -9,10 +9,13 @@ import time
 from collections.abc import Callable
 
 from PySide6.QtCore import Qt, QThreadPool, Signal
+from PySide6.QtGui import QMouseEvent, QResizeEvent
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QButtonGroup,
     QComboBox,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -50,6 +53,100 @@ def _minutes(seconds: float) -> str:
     return f"{seconds / 60:.0f} minutes"
 
 
+# Badge colors (tint + border) that read on both light and dark themes.
+_BADGES = {
+    "recommended": "210, 153, 34",
+    "downloaded": "63, 185, 80",
+    "in-use": "56, 139, 253",
+    "partial": "139, 148, 158",
+}
+_CARD_QSS = """
+#modelCard { border: 1px solid palette(mid); border-radius: 6px; }
+#modelCard[selected="true"] { border: 2px solid palette(highlight); }
+"""
+
+# Content width follows the window: this share of it, within these bounds.
+_WIDTH_SHARE = 0.8
+_MIN_WIDTH, _MAX_WIDTH = 720, 1280
+_SIDE_BY_SIDE_AT = 1050  # content at least this wide puts hardware and models side by side
+
+
+def _badge(kind: str, text: str) -> QLabel:
+    label = QLabel(text)
+    rgb = _BADGES[kind]
+    label.setStyleSheet(
+        f"QLabel {{ background: rgba({rgb}, 0.18); border: 1px solid rgba({rgb}, 0.8);"
+        " border-radius: 9px; padding: 1px 8px; }"
+    )
+    return label
+
+
+class _ModelCard(QFrame):
+    """One model choice: name, tier and size on the left, status badges on the right,
+    the description underneath. Clicking anywhere on the card selects it."""
+
+    def __init__(self, spec: ModelSpec) -> None:
+        super().__init__()
+        self.spec = spec
+        self.setObjectName("modelCard")
+        self.setStyleSheet(_CARD_QSS)
+        self.radio = QRadioButton(spec.display_name)
+        font = self.radio.font()
+        font.setBold(True)
+        font.setPointSizeF(font.pointSizeF() * 1.1)
+        self.radio.setFont(font)
+        self.radio.toggled.connect(self._selected_changed)
+        self.tier_label = QLabel(f"{spec.tier}  ·  {_gb(spec.download_size)} download")
+        self.tier_label.setStyleSheet("color: palette(placeholder-text);")
+        self.badges = QHBoxLayout()
+        self.badges.setSpacing(6)
+        top = QHBoxLayout()
+        top.addWidget(self.radio)
+        top.addSpacing(12)
+        top.addWidget(self.tier_label)
+        top.addStretch(1)
+        top.addLayout(self.badges)
+        self.blurb = QLabel(spec.blurb)
+        self.blurb.setWordWrap(True)
+        self.warning = QLabel()
+        self.warning.setWordWrap(True)
+        self.warning.setStyleSheet("color: rgb(210, 153, 34);")
+        self.warning.hide()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 8, 12, 10)
+        layout.setSpacing(4)
+        layout.addLayout(top)
+        for label in (self.blurb, self.warning):
+            label.setContentsMargins(26, 0, 0, 0)  # line up under the name, past the bubble
+            layout.addWidget(label)
+
+    def set_status(self, badges: list[tuple[str, str]], warning: str | None) -> None:
+        while self.badges.count():
+            item = self.badges.takeAt(0)
+            if item is not None and (widget := item.widget()):
+                widget.deleteLater()
+        for kind, text in badges:
+            self.badges.addWidget(_badge(kind, text))
+        self.warning.setText(f"⚠ {warning}" if warning else "")
+        self.warning.setVisible(bool(warning))
+        self.setToolTip(warning or "")
+
+    def badge_texts(self) -> list[str]:
+        items = (self.badges.itemAt(i) for i in range(self.badges.count()))
+        return [w.text() for item in items
+                if item is not None and isinstance(w := item.widget(), QLabel)]
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if self.isEnabled():
+            self.radio.setChecked(True)
+        super().mousePressEvent(event)
+
+    def _selected_changed(self, checked: bool) -> None:
+        self.setProperty("selected", checked)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+
 class SetupPage(QWidget):
     done = Signal()  # a model is ready; go to parsing
     status_message = Signal(str)
@@ -61,6 +158,7 @@ class SetupPage(QWidget):
         self._task: BackgroundTask | None = None
         self._recommended: ModelSpec | None = None
         self._radios: dict[str, QRadioButton] = {}
+        self.cards: dict[str, _ModelCard] = {}
 
         title = QLabel("<h2>Set up LLM Parsing</h2>")
         intro = QLabel(
@@ -76,21 +174,18 @@ class SetupPage(QWidget):
 
         self.models_box = QGroupBox("Model")
         self.models_layout = QVBoxLayout(self.models_box)
+        self.models_layout.setSpacing(8)
         self.model_group = QButtonGroup(self)
         self.model_group.idToggled.connect(lambda *_: self._update_buttons())
         self.recommend_label = QLabel()
         self.recommend_label.setWordWrap(True)
         self.models_layout.addWidget(self.recommend_label)
         for index, spec in enumerate(MODELS):
-            radio = QRadioButton()
-            self._radios[spec.id] = radio
-            self.model_group.addButton(radio, index)
-            self.models_layout.addWidget(radio)
-            blurb = QLabel(spec.blurb)
-            blurb.setWordWrap(True)
-            blurb.setContentsMargins(24, 0, 0, 6)
-            blurb.setObjectName(f"blurb-{spec.id}")
-            self.models_layout.addWidget(blurb)
+            card = _ModelCard(spec)
+            self.cards[spec.id] = card
+            self._radios[spec.id] = card.radio
+            self.model_group.addButton(card.radio, index)
+            self.models_layout.addWidget(card)
 
         self.device_combo = QComboBox()
         self.device_combo.activated.connect(self._device_chosen)
@@ -125,28 +220,57 @@ class SetupPage(QWidget):
         self.result_label.setWordWrap(True)
         self.result_label.setTextFormat(Qt.TextFormat.RichText)
 
-        content = QWidget()
-        layout = QVBoxLayout(content)
+        # Hardware and models sit side by side when there's room, stacked otherwise.
+        self.columns = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self.columns.setSpacing(12)
+        self.columns.addWidget(self.hardware_box, 2, Qt.AlignmentFlag.AlignTop)
+        self.columns.addWidget(self.models_box, 3)
+
+        # The page's content is a centered column whose width follows the window.
+        self.content = QWidget()
+        layout = QVBoxLayout(self.content)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(title)
         layout.addWidget(intro)
-        layout.addWidget(self.hardware_box)
-        layout.addWidget(self.models_box)
+        layout.addSpacing(6)
+        layout.addLayout(self.columns)
         layout.addLayout(buttons)
         layout.addWidget(self.progress)
         layout.addWidget(self.progress_label)
         layout.addWidget(self.result_label)
-        layout.addStretch(1)
-        content.setMaximumWidth(900)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(self.content)
+        row.addStretch(1)
+        page = QWidget()
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(24, 16, 24, 16)
+        page_layout.addStretch(1)  # sits a little above center when the window is tall
+        page_layout.addLayout(row)
+        page_layout.addStretch(2)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setWidget(content)
+        scroll.setWidget(page)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(scroll)
+        self._fit_width(self.width())
 
         self._refresh_models()
         self._update_buttons()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._fit_width(event.size().width())
+
+    def _fit_width(self, window_width: int) -> None:
+        width = int(min(max(window_width * _WIDTH_SHARE, _MIN_WIDTH), _MAX_WIDTH))
+        width = min(width, max(window_width - 48, 320))  # never wider than the window
+        self.content.setFixedWidth(width)
+        side_by_side = width >= _SIDE_BY_SIDE_AT
+        self.columns.setDirection(QBoxLayout.Direction.LeftToRight if side_by_side
+                                  else QBoxLayout.Direction.TopToBottom)
 
     # ---- hardware -----------------------------------------------------------------------
 
@@ -224,20 +348,16 @@ class SetupPage(QWidget):
         current = self._service.settings().model_id
         root = self._service.models_root
         for spec in MODELS:
-            parts = [f"{spec.display_name}  ·  {spec.tier} ({_gb(spec.download_size)})"]
+            badges = []
             if spec is self._recommended:
-                parts.append("★ Recommended")
+                badges.append(("recommended", "★ Recommended"))
             if download.is_downloaded(root, spec):
-                parts.append("✓ In use" if spec.id == current else "✓ Downloaded")
+                badges.append(("in-use", "In use") if spec.id == current
+                              else ("downloaded", "✓ Downloaded"))
             elif (have := download.partial_bytes(root, spec)) > 0:
-                parts.append(f"partly downloaded ({have / spec.download_size:.0%})")
-            radio = self._radios[spec.id]
-            radio.setText("   ".join(parts))
+                badges.append(("partial", f"{have / spec.download_size:.0%} downloaded"))
             warning = fits(spec, self._hw) if self._hw else None
-            radio.setToolTip(warning or "")
-            blurb = self.models_box.findChild(QLabel, f"blurb-{spec.id}")
-            if blurb is not None:
-                blurb.setText(spec.blurb + (f"\n⚠ {warning}" if warning else ""))
+            self.cards[spec.id].set_status(badges, warning)
 
     def _update_buttons(self) -> None:
         busy = self.is_busy()
@@ -401,11 +521,14 @@ class SetupPage(QWidget):
         on_progress: Callable[[str], None] | None = None,
         show_progress: bool = True,
     ) -> None:
-        task.signals.progress.connect(on_progress or self.progress_label.setText)
-        task.signals.succeeded.connect(on_success)
-        task.signals.failed.connect(self._task_failed)
-        task.signals.cancelled.connect(lambda: self.progress_label.setText("Cancelled."))
-        task.signals.done.connect(lambda: self._task_done(task))
+        task.deliver_to(
+            self,
+            succeeded=on_success,
+            progress=on_progress or self.progress_label.setText,
+            failed=self._task_failed,
+            cancelled=lambda: self.progress_label.setText("Cancelled."),
+            done=lambda: self._task_done(task),
+        )
         self._task = task
         self.progress.setVisible(show_progress)
         self._update_buttons()
