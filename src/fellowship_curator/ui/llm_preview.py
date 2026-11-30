@@ -17,6 +17,7 @@ from PySide6.QtCore import (
     QModelIndex,
     QPersistentModelIndex,
     Qt,
+    Signal,
 )
 from PySide6.QtGui import QBrush, QColor, QPalette
 from PySide6.QtWidgets import (
@@ -54,6 +55,8 @@ def format_time(value: time | None) -> str:
 
 
 class DraftTableModel(QAbstractTableModel):
+    identity_edited = Signal(int)  # a row's title or date was changed by hand
+
     def __init__(self, reference: Callable[[], date] = date.today) -> None:
         super().__init__()
         self._rows: list[DraftEvent] = []
@@ -213,6 +216,8 @@ class DraftTableModel(QAbstractTableModel):
         else:
             return False
         self.row_changed(index.row())
+        if col in (TITLE, START):
+            self.identity_edited.emit(index.row())
         return True
 
 

@@ -13,6 +13,19 @@ TZ = ZoneInfo("America/Chicago")
 NOW = datetime(2026, 9, 23, 12, 0, tzinfo=UTC)
 
 
+@pytest.fixture(autouse=True)
+def no_modal_dialogs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A message box nobody expected would wait forever for a click: fail instead. Tests
+    that expect one replace it with their own stand-in."""
+    from PySide6.QtWidgets import QMessageBox
+
+    def unexpected(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError(f"Unexpected dialog: {args[1:3]}")
+
+    for name in ("warning", "question", "information", "critical"):
+        monkeypatch.setattr(QMessageBox, name, staticmethod(unexpected))
+
+
 @pytest.fixture
 def repo() -> Iterator[Repository]:
     conn = db.connect(":memory:")

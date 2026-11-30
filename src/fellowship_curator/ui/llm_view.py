@@ -25,6 +25,7 @@ from PySide6.QtCore import (
     QIODevice,
     QItemSelectionModel,
     QMimeData,
+    QObject,
     QSize,
     Qt,
     QThreadPool,
@@ -45,6 +46,8 @@ from PySide6.QtGui import (
     QShowEvent,
 )
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
+    QComboBox,
     QDateEdit,
     QFileDialog,
     QFormLayout,
@@ -66,7 +69,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fellowship_curator.llm.drafts import DraftEvent, same_event, to_scraped
+from fellowship_curator.llm.drafts import SAME, SIMILAR, DraftEvent, match, to_scraped
 from fellowship_curator.llm.service import LlmService
 from fellowship_curator.models import ScrapedEvent
 from fellowship_curator.repository import Repository
@@ -106,12 +109,13 @@ def _start_day(event: ScrapedEvent) -> date:
     return event.start.date() if isinstance(event.start, datetime) else event.start
 
 
-def mark_duplicates(
-    drafts: list[DraftEvent], repo: Repository, preview: Sequence[DraftEvent] = ()
-) -> None:
-    """Flag (and untick) drafts that look like events already in the queue, accepted, or
-    already in the preview from another image (e.g. overlapping "part 1" / "part 2" posts)."""
-    existing: list[tuple[str, date | None, str]] = []
+type Existing = list[tuple[str, date | None, str]]  # title, start day, where it is
+
+
+def existing_events(repo: Repository, preview: Sequence[DraftEvent] = ()) -> Existing:
+    """Events a new draft might repeat: the Review Queue, the Accepted list, and other
+    rows already in the preview (e.g. from a "part 1" post when reading "part 2")."""
+    existing: Existing = []
     existing += [
         (item.version.data.title, _start_day(item.version.data), "already in the Review Queue")
         for item in repo.pending_queue()
@@ -120,12 +124,32 @@ def mark_duplicates(
                  for a in repo.accepted()]
     existing += [(d.title, d.start_date, f"also read from {d.source_label or 'another image'}")
                  for d in preview]
+    return existing
+
+
+def duplicate_note(draft: DraftEvent, existing: Existing) -> tuple[str, bool]:
+    """(what to tell the user, whether it's the same event). A title that only contains
+    another ("Farmers Market" / "Uptown Farmers Market") is worth a look, not the same."""
+    similar = ""
+    for title, day, where in existing:
+        kind = match(draft.title, draft.start_date, title, day)
+        if kind == SAME:
+            return f"Looks like “{title}”, {where}", True
+        if kind == SIMILAR and not similar:
+            similar = f"Similar to “{title}”, {where}: check it isn't the same event"
+    return similar, False
+
+
+def mark_duplicates(
+    drafts: list[DraftEvent], repo: Repository, preview: Sequence[DraftEvent] = ()
+) -> None:
+    """Flag drafts that look like events the user already has. The same event starts
+    unticked; a similar one stays ticked, with a note to check it."""
+    existing = existing_events(repo, preview)
     for draft in drafts:
-        for title, day, where in existing:
-            if same_event(draft.title, draft.start_date, title, day):
-                draft.duplicate_of = f"Looks like “{title}”, {where}"
-                draft.include = False
-                break
+        draft.duplicate_of, same = duplicate_note(draft, existing)
+        if same:
+            draft.include = False
 
 
 class InputState(StrEnum):
@@ -225,6 +249,7 @@ class ParsePage(QWidget):
         self._batch_found = 0
         self._batch_done = 0
         self._batch_failed: list[ParseInput] = []
+        self._batch_warnings: list[str] = []
         self._stopping = False
         self._started = 0.0
         self._progress_text = ""
@@ -316,6 +341,7 @@ class ParsePage(QWidget):
         size_columns(self.table, TITLE, {LOCATION: 180, COST: 80})
         self.table.selectionModel().selectionChanged.connect(lambda *_: self._show_detail())
         self.model.dataChanged.connect(lambda *_: self._counts_changed())
+        self.model.identity_edited.connect(self._recheck_duplicate)
         self.model.rowsInserted.connect(lambda *_: self._counts_changed())
         self.model.rowsRemoved.connect(lambda *_: self._counts_changed())
         self.model.modelReset.connect(self._counts_changed)
@@ -521,9 +547,15 @@ class ParsePage(QWidget):
             self.load_folder(Path(folder))
 
     def _paste_shortcut(self) -> None:
-        focus = QGuiApplication.focusObject()
+        """Ctrl+V loads the clipboard as something to parse, unless the cursor is in a
+        box you type into (a cell being edited, the source, a date): then it pastes there."""
+        focus: QObject | None = QGuiApplication.focusObject()
+        if isinstance(focus, QAbstractSpinBox):  # date and time boxes
+            focus = focus.findChild(QLineEdit)
+        elif isinstance(focus, QComboBox) and focus.isEditable():
+            focus = focus.lineEdit()
         if isinstance(focus, (QLineEdit, QPlainTextEdit)) and focus is not self.text_view:
-            focus.paste()  # normal paste into a text box (e.g. while editing a cell)
+            focus.paste()
             return
         self.paste()
 
@@ -593,6 +625,7 @@ class ParsePage(QWidget):
             self._refresh_item(item)
         self._batch, self._batch_size = todo, len(todo)
         self._batch_found, self._batch_done, self._batch_failed = 0, 0, []
+        self._batch_warnings = []
         self._stopping = False
         self._started = time.monotonic()
         self._timer.start()
@@ -628,18 +661,23 @@ class ParsePage(QWidget):
         service, reference, label = self._service, self.reference_date, self._label_for(item)
         data, text = item.data, item.text
 
-        def work(cancel: threading.Event, progress: Callable[[str], None]) -> list[DraftEvent]:
+        def work(
+            cancel: threading.Event, progress: Callable[[str], None]
+        ) -> tuple[list[DraftEvent], list[str]]:
+            warnings: list[str] = []
+
             def report(message: str) -> None:
                 progress(prefix + message)
 
             if data is not None:
-                drafts = service.extract_image(data, reference, cancel, report)
+                drafts = service.extract_image(data, reference, cancel, report, warnings.append)
             else:
-                drafts = service.extract_text(text or "", reference, cancel, report)
+                drafts = service.extract_text(text or "", reference, cancel, report,
+                                              warnings.append)
             for draft in drafts:
                 draft.source_label = label
                 draft.origin = item.key
-            return drafts
+            return drafts, warnings
 
         task = BackgroundTask(work, f"LLM parse of {item.name}")
         task.deliver_to(
@@ -663,12 +701,16 @@ class ParsePage(QWidget):
         elapsed = int(time.monotonic() - self._started)
         self.progress_label.setText(f"{self._progress_text}  ({elapsed // 60}:{elapsed % 60:02d})")
 
-    def _parsed_one(self, item: ParseInput, drafts: object) -> None:
-        assert isinstance(drafts, list)
+    def _parsed_one(self, item: ParseInput, result: object) -> None:
+        assert isinstance(result, tuple)
+        drafts, warnings = result
         mark_duplicates(drafts, self._repo, self.model.drafts)
         first_new = self.model.rowCount()
         self.model.append(drafts)
         item.state, item.detail = InputState.DONE, f"{len(drafts)} events"
+        if warnings:
+            item.detail += " (may be incomplete)"
+            self._batch_warnings += [f"{item.name}: {w}" for w in warnings]
         self._refresh_item(item)
         self._batch_found += len(drafts)
         self._batch_done += 1
@@ -694,11 +736,16 @@ class ParsePage(QWidget):
         seconds = time.monotonic() - self._started
         done = self._batch_done
         drafts = self.model.drafts
-        dupes = sum(1 for d in drafts if d.duplicate_of)
+        dupes = sum(1 for d in drafts if d.duplicate_of and not d.include)
+        similar = sum(1 for d in drafts if d.duplicate_of and d.include)
         flagged = sum(1 for d in drafts if d.include and d.problems())
         notes = []
+        if self._batch_warnings:
+            notes.append(f"{len(self._batch_warnings)} list(s) may be incomplete")
         if dupes:
             notes.append(f"{dupes} look like events you already have (unticked)")
+        if similar:
+            notes.append(f"{similar} are similar to ones you have (check them)")
         if flagged:
             notes.append(f"{flagged} need fixing")
         extra = f"; {', '.join(notes)}" if notes else ""
@@ -715,6 +762,9 @@ class ParsePage(QWidget):
         self.progress_label.setText(message)
         self._batch = []
         self._update_buttons()
+        if self._batch_warnings:
+            QMessageBox.warning(self, "Some events may be missing",
+                                "\n\n".join(self._batch_warnings[:10]))
         if self._batch_failed:
             lines = "\n".join(f"• {i.name}: {i.detail}" for i in self._batch_failed[:10])
             QMessageBox.warning(
@@ -796,6 +846,14 @@ class ParsePage(QWidget):
                              QItemSelectionModel.SelectionFlag.Select
                              | QItemSelectionModel.SelectionFlag.Rows)
         self.table.setCurrentIndex(self.model.index(insert_at, START))
+
+    def _recheck_duplicate(self, row: int) -> None:
+        """After a title or date is fixed by hand, check it against what's already there
+        again (the tick is left as the user set it)."""
+        draft = self.model.draft(row)
+        others = [d for d in self.model.drafts if d is not draft]
+        draft.duplicate_of, _ = duplicate_note(draft, existing_events(self._repo, others))
+        self.model.row_changed(row)
 
     def _delete_rows(self) -> None:
         self.model.remove_rows(self._selected_rows())

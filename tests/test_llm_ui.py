@@ -40,6 +40,7 @@ class FakeLlm(LlmService):
     def extract_image(
         self, data: bytes, reference: date, cancel: threading.Event | None = None,
         progress: Callable[[str], None] | None = None,
+        warn: Callable[[str], None] | None = None,
     ) -> list[DraftEvent]:
         self.calls.append(("image", reference))
         if progress:
@@ -49,6 +50,7 @@ class FakeLlm(LlmService):
     def extract_text(
         self, text: str, reference: date, cancel: threading.Event | None = None,
         progress: Callable[[str], None] | None = None,
+        warn: Callable[[str], None] | None = None,
     ) -> list[DraftEvent]:
         self.calls.append(("text", reference))
         return [d.copy() for d in self.drafts]
@@ -141,12 +143,31 @@ def test_untick_and_row_operations(qtbot: QtBot, page: ParsePage, repo: Reposito
 def test_duplicates_of_existing_events_start_unticked(
     qtbot: QtBot, page: ParsePage, repo: Repository, make_event: Callable[..., object]
 ) -> None:
-    repo.ingest("blockclub", [make_event("bc-1", title="Pumpkin Smash at Guild Row",
-                                         start=date(2026, 11, 7), end=None)])
+    repo.ingest("blockclub", [
+        make_event("bc-1", title="Pumpkin Smash", start=date(2026, 11, 7), end=None),
+        make_event("bc-2", title="Comedy Fest at Laugh Factory", start=date(2026, 11, 5),
+                   end=None),
+    ])
     _parse(qtbot, page)
-    smash = page.model.draft(0)
-    assert not smash.include
+    smash, comedy = page.model.draft(0), page.model.draft(1)
+    assert not smash.include  # the same event: unticked
     assert "already in the Review Queue" in smash.duplicate_of
+    assert comedy.include  # only similar ("Comedy Fest" is in its title): a note, still ticked
+    assert comedy.duplicate_of.startswith("Similar to")
+
+
+def test_fixing_a_title_rechecks_duplicates(
+    qtbot: QtBot, page: ParsePage, repo: Repository, make_event: Callable[..., object]
+) -> None:
+    repo.ingest("blockclub", [make_event("bc-1", title="Vintage Fest", start=date(2026, 11, 8),
+                                         end=None)])
+    _parse(qtbot, page)
+    untitled = page.model.draft(2)
+    assert untitled.duplicate_of == ""
+    page.model.setData(page.model.index(2, TITLE), "Vintage Fest")
+    assert untitled.duplicate_of.startswith("Looks like")
+    page.model.setData(page.model.index(2, TITLE), "Skyrise Fundraiser")
+    assert untitled.duplicate_of == ""  # no longer matches: the warning goes away
 
 
 def test_reference_date_is_passed(qtbot: QtBot, page: ParsePage) -> None:
@@ -210,6 +231,7 @@ class BatchLlm(FakeLlm):
     def extract_image(
         self, data: bytes, reference: date, cancel: threading.Event | None = None,
         progress: Callable[[str], None] | None = None,
+        warn: Callable[[str], None] | None = None,
     ) -> list[DraftEvent]:
         color = QImage.fromData(data).pixelColor(0, 0).name()
         result = self.by_color[color]

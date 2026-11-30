@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta, tzinfo
 from difflib import SequenceMatcher
@@ -130,28 +130,59 @@ def draft_from_model(item: Mapping[str, Any]) -> DraftEvent:
 
 # ---- matching ---------------------------------------------------------------------------
 
+SAME = "same"  # the same title (allowing a small misread) on the same day
+SIMILAR = "similar"  # one title contains the other, same day: maybe the same event, maybe not
+
 
 def norm_title(title: str) -> str:
     title = title.lower().replace("&", "and")
     return " ".join(re.findall(r"[a-z0-9]+", title))
 
 
-def same_event(title_a: str, day_a: date | None, title_b: str, day_b: date | None) -> bool:
-    if day_a != day_b:
-        return False
+def match(title_a: str, day_a: date | None, title_b: str, day_b: date | None) -> str | None:
+    """SAME, SIMILAR, or None. Containment alone is only SIMILAR: "Farmers Market" and
+    "Uptown Farmers Market" on the same day are usually two different events."""
+    if day_a is None or day_a != day_b:
+        return None
     a, b = norm_title(title_a), norm_title(title_b)
     if not a or not b:
-        return False
-    return a == b or a in b or b in a or SequenceMatcher(None, a, b).ratio() >= 0.85
+        return None
+    if a == b:
+        return SAME
+    # A small misread is still the same event, but numbers have to agree: "Jazz Night 1"
+    # and "Jazz Night 2" are different nights.
+    same_numbers = re.findall(r"\d+", a) == re.findall(r"\d+", b)
+    if same_numbers and SequenceMatcher(None, a, b).ratio() >= 0.9:
+        return SAME
+    if a in b or b in a:
+        return SIMILAR
+    return None
 
 
-def dedupe(drafts: Iterable[DraftEvent]) -> list[DraftEvent]:
-    """Drop repeats (e.g. an event read twice where two parts of a tall image overlap)."""
+def same_event(title_a: str, day_a: date | None, title_b: str, day_b: date | None) -> bool:
+    return match(title_a, day_a, title_b, day_b) == SAME
+
+
+def _same_place(a: str, b: str) -> bool:
+    a, b = norm_title(a), norm_title(b)
+    return not a or not b or a == b
+
+
+def join_parts(parts: list[list[DraftEvent]]) -> list[DraftEvent]:
+    """The events read from the parts of one tall image, in order. Where two parts
+    overlap, the same lines are read twice, so an event that an earlier part already
+    read (same title, day, time and place) is dropped. Events within one part are never
+    dropped: a listing can really have two similar events on the same day."""
     kept: list[DraftEvent] = []
-    for draft in drafts:
-        if not any(same_event(draft.title, draft.start_date, k.title, k.start_date)
-                   and draft.start_time == k.start_time for k in kept):
-            kept.append(draft)
+    for part in parts:
+        earlier = list(kept)
+        for draft in part:
+            if not any(
+                same_event(draft.title, draft.start_date, k.title, k.start_date)
+                and draft.start_time == k.start_time and _same_place(draft.location, k.location)
+                for k in earlier
+            ):
+                kept.append(draft)
     return kept
 
 
@@ -160,11 +191,11 @@ def dedupe(drafts: Iterable[DraftEvent]) -> list[DraftEvent]:
 
 def external_id(draft: DraftEvent, prefix: str = "llm") -> str:
     """Stable for the same event, so parsing the same flyer again updates rather than
-    duplicates what's already in the queue."""
-    key = f"{norm_title(draft.title)}|{draft.start_date}|{draft.start_time or ''}"
+    duplicates what's already in the queue. The place is part of it: two "Open House"
+    events at different venues on the same day are different events."""
+    key = (f"{norm_title(draft.title)}|{draft.start_date}|{draft.start_time or ''}"
+           f"|{norm_title(draft.location)}")
     return f"{prefix}-{hashlib.sha1(key.encode()).hexdigest()[:16]}"
-
-
 def to_scraped(draft: DraftEvent, tz: tzinfo, id_prefix: str = "llm") -> ScrapedEvent:
     if draft.problems():
         raise ValueError(f"{draft.title or 'Event'}: {'; '.join(draft.problems())}")

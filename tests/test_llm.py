@@ -16,16 +16,23 @@ from PySide6.QtGui import QColor, QImage
 from fellowship_curator.llm import download
 from fellowship_curator.llm.catalog import BY_ID, ModelFile, ModelSpec, Tier, fits, recommend
 from fellowship_curator.llm.drafts import (
+    SAME,
+    SIMILAR,
     DraftEvent,
-    dedupe,
     draft_from_model,
     external_id,
+    join_parts,
+    match,
     parse_time,
     to_scraped,
 )
-from fellowship_curator.llm.engine import EngineConfig
+from fellowship_curator.llm.engine import CONTEXT, EngineConfig
 from fellowship_curator.llm.extract import (
+    MAX_OUTPUT_TOKENS,
+    SYSTEM,
+    TEXT_CHUNK,
     TILE_HEIGHT,
+    TILE_OVERLAP,
     UnreadableImage,
     extract,
     parse_response,
@@ -155,13 +162,33 @@ def test_external_id_is_stable_and_distinct() -> None:
     assert external_id(a) == external_id(DraftEvent(title="pumpkin smash", start_date=REF))
     assert external_id(a) != external_id(DraftEvent(title="Pumpkin Smash", start_date=date(
         2026, 11, 2)))
+    # Same title, day and time at two venues: two events, not one.
+    venue_a = DraftEvent(title="Open House", start_date=REF, location="Venue A")
+    venue_b = DraftEvent(title="Open House", start_date=REF, location="Venue B")
+    assert external_id(venue_a) != external_id(venue_b)
 
 
-def test_dedupe_overlapping_parts() -> None:
-    drafts = [DraftEvent(title="Vjosa Market", start_date=REF),
-              DraftEvent(title="Vjosa Market ", start_date=REF),
+def test_match_tells_same_from_similar() -> None:
+    assert match("Vjosa Market", REF, "vjosa market!", REF) == SAME
+    assert match("Chicago Vintage Fest", REF, "Chicago Vintage Fst", REF) == SAME  # misread
+    assert match("Farmers Market", REF, "Uptown Farmers Market", REF) == SIMILAR
+    assert match("Jazz Night 1", REF, "Jazz Night 2", REF) is None  # numbers must agree
+    assert match("Farmers Market", REF, "Farmers Market", date(2026, 11, 2)) is None
+    assert match("Jazz Night", REF, "Pumpkin Smash", REF) is None
+
+
+def test_join_parts_drops_only_overlap_repeats() -> None:
+    first = [DraftEvent(title="Farmers Market", start_date=REF, location="Lincoln Square"),
+             DraftEvent(title="Uptown Farmers Market", start_date=REF),  # kept: same part
+             DraftEvent(title="Vjosa Market", start_date=REF)]
+    second = [DraftEvent(title="Vjosa Market", start_date=REF),  # the overlap, read again
+              DraftEvent(title="Farmers Market", start_date=REF, location="Logan Square"),
               DraftEvent(title="Vjosa Market", start_date=date(2026, 11, 8))]
-    assert len(dedupe(drafts)) == 2
+    titles = [(d.title, d.location, d.start_date.day if d.start_date else 0)
+              for d in join_parts([first, second])]
+    assert titles == [("Farmers Market", "Lincoln Square", 1), ("Uptown Farmers Market", "", 1),
+                      ("Vjosa Market", "", 1), ("Farmers Market", "Logan Square", 1),
+                      ("Vjosa Market", "", 8)]
 
 
 def test_parse_response_salvages_truncated_output() -> None:
@@ -192,8 +219,17 @@ def test_prepare_text_chunks_on_paragraphs() -> None:
     text = "\n\n".join(f"Event {i}: " + "x" * 3000 for i in range(8))
     parts = prepare_text(text)
     assert len(parts) > 1
-    assert all(p.text and len(p.text) <= 10_000 for p in parts)
+    assert all(p.text and len(p.text) <= TEXT_CHUNK for p in parts)
     assert prepare_text("   ") == []
+
+
+def test_request_fits_the_engine_context(qapp: object) -> None:
+    # The largest single image part, the instructions, and the answer must all fit.
+    tallest = TILE_HEIGHT + TILE_OVERLAP
+    image_tokens = (1280 // 32) * (tallest // 32)
+    instructions = len(SYSTEM) // 3
+    assert image_tokens + instructions + MAX_OUTPUT_TOKENS < CONTEXT
+    assert TEXT_CHUNK // 3 + instructions + MAX_OUTPUT_TOKENS < CONTEXT
 
 
 def test_request_body_shape(qapp: object) -> None:
@@ -205,21 +241,77 @@ def test_request_body_shape(qapp: object) -> None:
     assert body["response_format"]["type"] == "json_schema"
 
 
+def _events_json(*titles: str) -> str:
+    return json.dumps({"events": [
+        {"title": t, "start_date": "2026-11-01", "end_date": None, "start_time": None,
+         "end_time": None, "location": None, "cost": None} for t in titles]})
+
+
 def test_extract_runs_each_part_and_reports_progress() -> None:
     calls = []
     messages: list[str] = []
 
-    def generate(body: dict[str, object], on_stream: object) -> str:
+    def generate(body: dict[str, object], on_stream: object) -> tuple[str, bool]:
         calls.append(body)
-        n = len(calls)
-        return json.dumps({"events": [{"title": f"Event {n}", "start_date": "2026-11-0" + str(n),
-                                       "end_date": None, "start_time": None, "end_time": None,
-                                       "location": None, "cost": None}]})
+        return _events_json(f"Event {len(calls)}"), False
 
-    parts = prepare_text("one\n\n" + "y" * 9_999)
+    parts = prepare_text("one\n\n" + "y" * (TEXT_CHUNK - 1))
     drafts = extract(parts, REF, generate, messages.append)
     assert [d.title for d in drafts] == ["Event 1", "Event 2"]
     assert any(m.startswith("Part 2 of 2") for m in messages)
+
+
+def test_extract_splits_a_part_whose_answer_was_cut_off() -> None:
+    text = "\n".join(f"Nov 1: Event {i} at Some Venue" for i in range(120))
+    seen: list[int] = []
+    warnings: list[str] = []
+
+    def generate(body: dict[str, object], on_stream: object) -> tuple[str, bool]:
+        prompt = body["messages"][1]["content"][0]["text"]  # type: ignore[index]
+        size = len(prompt)
+        seen.append(size)
+        if size > 2500:  # too long to answer in one go: the answer gets cut off
+            return _events_json("Event 0")[:-20], True
+        lines = [ln.split(": ", 1)[1] for ln in prompt.splitlines() if ln.startswith("Nov 1:")]
+        return _events_json(*lines), False
+
+    drafts = extract(prepare_text(text), REF, generate, warn=warnings.append)
+    assert len({d.title for d in drafts}) == 120 and not warnings
+    assert len(seen) > 1  # it was read again in halves
+
+    def always_cut(body: dict[str, object], on_stream: object) -> tuple[str, bool]:
+        return _events_json("Event 0", "Event 1")[:-30], True
+
+    drafts = extract(prepare_text(text), REF, always_cut, warn=warnings.append)
+    assert drafts and warnings and "may be missing" in warnings[0]
+
+
+def test_bound_service_uses_the_runs_cancel(tmp_path: Path) -> None:
+    from fellowship_curator.llm.service import LlmService
+
+    service = LlmService(tmp_path, tmp_path / "llm.json", engine=None)
+    cancel = threading.Event()
+    bound = service.bound(cancel)
+    assert bound.default_cancel is cancel and service.default_cancel is None
+    assert bound.engine is service.engine and bound.settings_path == service.settings_path
+
+
+def test_saved_device_is_found_again_by_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fellowship_curator.llm import service as service_module
+    from fellowship_curator.llm.engine import Engine
+    from fellowship_curator.llm.service import LlmService
+
+    devices = [("Vulkan0", "AMD Radeon(TM) Graphics", 1), ("Vulkan1", "RTX 3090 Ti", 1)]
+    monkeypatch.setattr(service_module, "list_devices", lambda exe: devices)
+    service = LlmService(tmp_path, tmp_path / "llm.json", Engine(Path("x.exe"), tmp_path / "l"))
+    saved = LlmSettings(model_id="qwen3vl-8b", device="Vulkan0", device_name="RTX 3090 Ti")
+    assert service._current_device(saved) == "Vulkan1"  # the card moved
+    assert LlmSettings.load(tmp_path / "llm.json").device == "Vulkan1"  # and that was saved
+    gone = LlmSettings(model_id="qwen3vl-8b", device="Vulkan2", device_name="Old GPU")
+    assert service._current_device(gone) == CPU
+    assert service._current_device(LlmSettings(device=CPU, device_name="Ryzen")) == CPU
 
 
 # ---- engine config and settings -----------------------------------------------------------

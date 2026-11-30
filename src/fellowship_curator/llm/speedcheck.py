@@ -15,7 +15,7 @@ from datetime import date
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QPainter
 
-from fellowship_curator.llm.drafts import same_event
+from fellowship_curator.llm.drafts import match
 from fellowship_curator.llm.engine import EngineConfig
 from fellowship_curator.llm.extract import parse_response, png_bytes, prepare_image, request_body
 from fellowship_curator.llm.hardware import Hardware
@@ -121,7 +121,7 @@ def run(
             continue
         drafts = parse_response(generation.content)
         correct = sum(
-            any(same_event(title, start, d.title, d.start_date) and d.end_date == end
+            any(match(title, start, d.title, d.start_date) and d.end_date == end
                 for d in drafts)
             for title, start, end in EXPECTED
         )

@@ -25,7 +25,6 @@ RELEASE = "b12847"
 ASSET = f"llama-{RELEASE}-bin-win-vulkan-x64.zip"
 URL = f"https://github.com/ggml-org/llama.cpp/releases/download/{RELEASE}/{ASSET}"
 SHA256 = "f6eb269849e7417fb29236fa54a2ead43f34868ea0a11ed4882cf86086ebd896"
-LICENSE_URL = f"https://raw.githubusercontent.com/ggml-org/llama.cpp/{RELEASE}/LICENSE"
 
 KEEP = [
     "llama-server.exe", "llama-server-impl.dll", "llama-common.dll", "llama.dll", "mtmd.dll",
@@ -36,6 +35,11 @@ KEEP = [
 ROOT = Path(__file__).resolve().parent.parent
 DEST = ROOT / "engine"
 MARKER = DEST / "VERSION"
+# llama.cpp's MIT license, kept in the repo so the build also works offline (with --zip).
+LICENSE = Path(__file__).resolve().parent / "licenses" / "llama.cpp-LICENSE.txt"
+# What engine/ must match: the release and the list of files kept. Changing either makes
+# the next build unpack again instead of reusing a stale engine/.
+STAMP = f"{RELEASE} " + hashlib.sha256("|".join(KEEP).encode()).hexdigest()[:12]
 
 
 def main() -> int:
@@ -43,7 +47,7 @@ def main() -> int:
     parser.add_argument("--zip", type=Path, help="use this zip instead of downloading")
     args = parser.parse_args()
 
-    if MARKER.is_file() and MARKER.read_text(encoding="utf-8").strip() == RELEASE:
+    if MARKER.is_file() and MARKER.read_text(encoding="utf-8").strip() == STAMP:
         print(f"engine/ already has llama.cpp {RELEASE}")
         return 0
 
@@ -68,9 +72,8 @@ def main() -> int:
                 continue
             (DEST / name).write_bytes(archive.read(info))
             kept += 1
-    license_text = httpx.get(LICENSE_URL, follow_redirects=True, timeout=60).raise_for_status()
-    (DEST / "LICENSE-llama.cpp.txt").write_text(license_text.text, encoding="utf-8")
-    MARKER.write_text(RELEASE + "\n", encoding="utf-8")
+    shutil.copyfile(LICENSE, DEST / "LICENSE-llama.cpp.txt")
+    MARKER.write_text(STAMP + "\n", encoding="utf-8")
 
     missing = [p for p in KEEP if "*" not in p and not (DEST / p).is_file()]
     if missing:

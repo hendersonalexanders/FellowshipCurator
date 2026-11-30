@@ -54,7 +54,7 @@ class FetchWorker(QRunnable):
             log=logging.getLogger(f"integration.{cls.id}"),
             is_cancelled=self._cancel.is_set,
             progress=lambda message: self.signals.progress.emit(cls.id, message),
-            llm=self._llm,
+            llm=self._llm.bound(self._cancel) if self._llm else None,
         )
         self.signals.progress.emit(cls.id, "Starting")
         try:

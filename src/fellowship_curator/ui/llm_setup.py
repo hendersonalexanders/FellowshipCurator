@@ -517,11 +517,21 @@ class SetupPage(QWidget):
             index = self.device_combo.findData(choices[0][0])
         self.device_combo.setCurrentIndex(max(index, 0))
 
+    def _device_name(self, device: str) -> str:
+        """The device's own name as the engine reports it, which is how it's found again
+        if its id ("Vulkan0") changes; the processor's name for CPU."""
+        hw = self._hw
+        if hw is None:
+            return ""
+        if device == CPU:
+            return hw.cpu_name
+        return next((g.name for g in hw.gpus if g.device == device), "")
+
     def _device_chosen(self) -> None:
         settings = self._service.settings()
         if settings.model_id:
             settings.device = self.device_combo.currentData()
-            settings.device_name = self.device_combo.currentText()
+            settings.device_name = self._device_name(settings.device)
             settings.seconds_per_event = settings.image_seconds = None  # measure again
             self._service.save_settings(settings)
             self.status_message.emit(f"LLM parsing will run on {settings.device_name}.")
@@ -688,7 +698,7 @@ class SetupPage(QWidget):
         self._service.save_settings(LlmSettings(
             model_id=spec.id,
             device=self.device_combo.currentData() or CPU,
-            device_name=self.device_combo.currentText(),
+            device_name=self._device_name(self.device_combo.currentData() or CPU),
         ))
         self._refresh_models()
         self._update_buttons()
@@ -738,7 +748,7 @@ class SetupPage(QWidget):
             self._refresh_status()
             return
         settings.device = best.device
-        settings.device_name = best.device_label
+        settings.device_name = self._device_name(best.device)
         settings.seconds_per_event = best.seconds_per_event
         settings.image_seconds = best.image_seconds
         self._service.save_settings(settings)

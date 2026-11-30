@@ -11,6 +11,7 @@ worker thread, which integrations already run in.
 
 from __future__ import annotations
 
+import copy
 import logging
 import threading
 from collections.abc import Callable
@@ -22,7 +23,8 @@ from fellowship_curator.llm.download import is_downloaded
 from fellowship_curator.llm.drafts import DraftEvent, to_scraped
 from fellowship_curator.llm.engine import Engine, EngineConfig, find_engine
 from fellowship_curator.llm.extract import Part, extract, prepare_image, prepare_text
-from fellowship_curator.llm.settings import LlmSettings
+from fellowship_curator.llm.hardware import list_devices
+from fellowship_curator.llm.settings import CPU, LlmSettings
 from fellowship_curator.models import ScrapedEvent
 
 log = logging.getLogger(__name__)
@@ -39,6 +41,17 @@ class LlmService:
         self.models_root = models_root
         self.settings_path = settings_path
         self.engine = engine
+        # Used when a call passes no `cancel`: an integration run's own cancel (see bound()).
+        self.default_cancel: threading.Event | None = None
+        self._devices: dict[str, str] | None = None  # device name -> engine id, once looked up
+        self._devices_lock = threading.Lock()
+
+    def bound(self, cancel: threading.Event) -> LlmService:
+        """This service with `cancel` as the default for every call, so an integration's
+        Cancel button also stops its LLM parsing. Shares the engine and settings."""
+        view = copy.copy(self)
+        view.default_cancel = cancel
+        return view
 
     @classmethod
     def for_app(cls) -> LlmService:
@@ -78,7 +91,31 @@ class LlmService:
             raise LlmUnavailable(reason)
         settings = self.settings()
         assert settings.model is not None
-        return EngineConfig(settings.model, self.models_root, device or settings.device)
+        return EngineConfig(settings.model, self.models_root,
+                            device or self._current_device(settings))
+
+    def _current_device(self, settings: LlmSettings) -> str:
+        """The saved graphics card's engine id now. Ids are positions ("Vulkan0") and can
+        shift when drivers or hardware change, so the card is looked up by name; if it's
+        gone, the processor is used until the next speed check."""
+        if settings.device == CPU or not settings.device_name or self.engine is None:
+            return settings.device
+        with self._devices_lock:
+            if self._devices is None:
+                self._devices = {name: dev for dev, name, _ in list_devices(self.engine.exe)}
+            devices = self._devices
+        if not devices:  # couldn't ask the engine; trust the saved id
+            return settings.device
+        current = devices.get(settings.device_name)
+        if current is None:
+            log.warning("Graphics device %r not found; using the processor",
+                        settings.device_name)
+            return CPU
+        if current != settings.device:
+            log.info("%s is now %s (was %s)", settings.device_name, current, settings.device)
+            settings.device = current
+            self.save_settings(settings)
+        return current
 
     # ---- parsing ------------------------------------------------------------------------
 
@@ -88,9 +125,12 @@ class LlmService:
         reference: date,
         cancel: threading.Event | None = None,
         progress: Progress | None = None,
+        warn: Progress | None = None,
     ) -> list[DraftEvent]:
-        """Events in an image (any common format; tall screenshots are read in parts)."""
-        return self._run(prepare_image(data), reference, cancel, progress)
+        """Events in an image (any common format; tall screenshots are read in parts).
+        `warn` hears about anything the caller should check, e.g. a list too long to
+        read completely."""
+        return self._run(prepare_image(data), reference, cancel, progress, warn)
 
     def extract_text(
         self,
@@ -98,9 +138,10 @@ class LlmService:
         reference: date,
         cancel: threading.Event | None = None,
         progress: Progress | None = None,
+        warn: Progress | None = None,
     ) -> list[DraftEvent]:
         """Events in plain text, e.g. a page's main content that resists normal parsing."""
-        return self._run(prepare_text(text), reference, cancel, progress)
+        return self._run(prepare_text(text), reference, cancel, progress, warn)
 
     def _run(
         self,
@@ -108,23 +149,26 @@ class LlmService:
         reference: date,
         cancel: threading.Event | None,
         progress: Progress | None,
-        device: str | None = None,
+        warn: Progress | None,
     ) -> list[DraftEvent]:
-        config = self.config(device)
+        config = self.config()
         assert self.engine is not None
         engine = self.engine
-        stop = cancel or threading.Event()
+        stop = cancel or self.default_cancel or threading.Event()
         report = progress or (lambda message: None)
 
-        def generate(body: dict[str, object], on_stream: Callable[[str, int], None]) -> str:
-            return engine.generate(
+        def generate(
+            body: dict[str, object], on_stream: Callable[[str, int], None]
+        ) -> tuple[str, bool]:
+            result = engine.generate(
                 config, body, stop,
                 on_loading=lambda: report(
                     f"Loading {config.model.display_name} (takes a moment the first time)…"),
                 on_stream=on_stream,
-            ).content
+            )
+            return result.content, result.truncated
 
-        return extract(parts, reference, generate, report)
+        return extract(parts, reference, generate, report, warn or log.warning)
 
     @staticmethod
     def to_events(

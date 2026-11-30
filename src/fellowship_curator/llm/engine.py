@@ -95,6 +95,11 @@ class Generation:
     seconds: float  # whole request
     prompt_seconds: float  # reading the image/text
     output_seconds: float  # writing the answer
+    finish_reason: str = ""  # "stop" when done; "length" when it ran out of room
+
+    @property
+    def truncated(self) -> bool:
+        return self.finish_reason == "length"
 
 
 # Called while the model writes: (output so far, tokens so far)
@@ -102,11 +107,16 @@ type StreamProgress = Callable[[str, int], None]
 
 
 class Engine:
+    """Two locks: `_request_lock` serializes requests (one at a time, possibly minutes
+    long); `_state_lock` guards the process handle and is only ever held briefly, so
+    `stop()` never waits for a request to finish."""
+
     def __init__(self, exe: Path, log_file: Path, idle_timeout: float = IDLE_TIMEOUT) -> None:
         self.exe = exe
         self._log_file = log_file
         self._idle_timeout = idle_timeout
-        self._lock = threading.RLock()
+        self._request_lock = threading.Lock()
+        self._state_lock = threading.Lock()
         self._proc: subprocess.Popen[bytes] | None = None
         self._config: EngineConfig | None = None
         self._port = 0
@@ -115,7 +125,7 @@ class Engine:
 
     @property
     def running_config(self) -> EngineConfig | None:
-        with self._lock:
+        with self._state_lock:
             return self._config if self._proc and self._proc.poll() is None else None
 
     def generate(
@@ -127,34 +137,35 @@ class Engine:
         on_stream: StreamProgress = lambda text, n: None,
     ) -> Generation:
         """Run one chat completion (streamed, so it can be cancelled and report progress)."""
-        with self._lock:
-            self._cancel_idle()
+        with self._request_lock:
+            self._set_idle_timer(None)
             try:
                 if self.running_config != config:
                     on_loading()
                     self._start(config, cancel)
                 return self._stream(dict(body, stream=True), cancel, on_stream)
             finally:
-                self._schedule_idle()
+                self._set_idle_timer(self._idle_timeout)
 
     def stop(self) -> None:
-        with self._lock:
-            self._cancel_idle()
+        """Stop the engine now, even mid-request (that request then fails or cancels)."""
+        self._set_idle_timer(None)
+        with self._state_lock:
             proc, self._proc, self._config = self._proc, None, None
-            if proc and proc.poll() is None:
-                log.info("Stopping the LLM engine")
-                proc.terminate()
-                try:
-                    proc.wait(15)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
+        if proc and proc.poll() is None:
+            log.info("Stopping the LLM engine")
+            proc.terminate()
+            try:
+                proc.wait(15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
 
     # ---- process ------------------------------------------------------------------------
 
     def _start(self, config: EngineConfig, cancel: threading.Event) -> None:
         self.stop()
-        self._port = _free_port()
-        args = config.args(self.exe, self._port)
+        port = _free_port()
+        args = config.args(self.exe, port)
         log.info("Starting the LLM engine: %s on %s", config.model.display_name, config.device)
         self._log_file.parent.mkdir(parents=True, exist_ok=True)
         with self._log_file.open("wb") as out:
@@ -164,14 +175,15 @@ class Engine:
             )
         if self._job:
             self._job.add(proc)
-        self._proc, self._config = proc, config
+        with self._state_lock:
+            self._proc, self._config, self._port = proc, config, port
         started = time.monotonic()
         while time.monotonic() - started < LOAD_TIMEOUT:
             if cancel.is_set():
                 self.stop()
                 raise Cancelled
             if proc.poll() is not None:
-                self._proc = self._config = None
+                self._forget(proc)
                 raise self._failure(f"The engine stopped while loading (code {proc.returncode}).")
             try:
                 if httpx.get(f"{self._url}/health", timeout=2).status_code == 200:
@@ -182,6 +194,11 @@ class Engine:
             time.sleep(0.5)
         self.stop()
         raise EngineError("The model took more than 10 minutes to load.")
+
+    def _forget(self, proc: subprocess.Popen[bytes]) -> None:
+        with self._state_lock:
+            if self._proc is proc:
+                self._proc = self._config = None
 
     @property
     def _url(self) -> str:
@@ -207,18 +224,32 @@ class Engine:
         parts: list[str] = []
         output_tokens = prompt_tokens = 0
         prompt_ms = output_ms = 0.0
+        finish_reason = ""
         started = time.monotonic()
+        proc = self._proc
+        # Nothing streams back while the model reads the image (up to minutes on a
+        # processor), so cancelling can't wait for the next line: a watcher closes the
+        # connection as soon as `cancel` is set, which also makes the engine stop.
+        client = httpx.Client(timeout=httpx.Timeout(None, connect=10))
+        finished = threading.Event()
+
+        def watch() -> None:
+            while not finished.is_set():
+                if cancel.wait(0.2):
+                    client.close()
+                    return
+
+        threading.Thread(target=watch, name="llm-cancel-watch", daemon=True).start()
         try:
-            with httpx.stream(
-                "POST", f"{self._url}/v1/chat/completions", json=body,
-                timeout=httpx.Timeout(None, connect=10),
+            with client.stream(
+                "POST", f"{self._url}/v1/chat/completions", json=body
             ) as response:
                 if response.status_code != 200:
                     response.read()
                     raise EngineError(f"The engine refused the request: {response.text[:500]}")
                 for line in response.iter_lines():
                     if cancel.is_set():
-                        raise Cancelled  # closing the connection makes the engine stop
+                        raise Cancelled
                     if not line.startswith("data: ") or line == "data: [DONE]":
                         continue
                     chunk = json.loads(line[6:])
@@ -227,38 +258,48 @@ class Engine:
                             parts.append(text)
                             output_tokens += 1
                             on_stream("".join(parts), output_tokens)
+                        finish_reason = choice.get("finish_reason") or finish_reason
                     if timings := chunk.get("timings"):
                         prompt_tokens = timings.get("prompt_n", prompt_tokens)
                         output_tokens = timings.get("predicted_n", output_tokens)
                         prompt_ms = timings.get("prompt_ms", prompt_ms)
                         output_ms = timings.get("predicted_ms", output_ms)
-        except httpx.TransportError as exc:
-            if self._proc is not None and self._proc.poll() is not None:
-                self._proc = self._config = None
+        except (httpx.HTTPError, RuntimeError) as exc:  # RuntimeError: the client was closed
+            if cancel.is_set():
+                raise Cancelled from exc
+            if proc is not None and proc.poll() is not None:
+                self._forget(proc)
                 raise self._failure("The engine stopped while reading.") from exc
             raise EngineError(f"Lost the connection to the engine: {exc}") from exc
+        finally:
+            finished.set()
+            client.close()
+        if cancel.is_set():
+            raise Cancelled
         return Generation("".join(parts), prompt_tokens, output_tokens,
-                          time.monotonic() - started, prompt_ms / 1000, output_ms / 1000)
+                          time.monotonic() - started, prompt_ms / 1000, output_ms / 1000,
+                          finish_reason)
 
     # ---- idle shutdown ------------------------------------------------------------------
 
-    def _schedule_idle(self) -> None:
-        self._idle = threading.Timer(self._idle_timeout, self._on_idle)
-        self._idle.daemon = True
-        self._idle.start()
-
-    def _cancel_idle(self) -> None:
-        if self._idle:
-            self._idle.cancel()
-            self._idle = None
+    def _set_idle_timer(self, seconds: float | None) -> None:
+        """Cancel any pending idle shutdown, then (if `seconds`) schedule a new one."""
+        with self._state_lock:
+            if self._idle:
+                self._idle.cancel()
+                self._idle = None
+            if seconds is not None:
+                self._idle = threading.Timer(seconds, self._on_idle)
+                self._idle.daemon = True
+                self._idle.start()
 
     def _on_idle(self) -> None:
-        if self._lock.acquire(blocking=False):  # busy means it isn't idle
+        if self._request_lock.acquire(blocking=False):  # busy means it isn't idle
             try:
                 log.info("LLM engine idle; unloading the model to free memory")
                 self.stop()
             finally:
-                self._lock.release()
+                self._request_lock.release()
 
 
 def _free_port() -> int:
