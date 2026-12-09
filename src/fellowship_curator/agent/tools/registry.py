@@ -139,10 +139,16 @@ def json_schema(model: type[BaseModel]) -> dict[str, Any]:
         if isinstance(node, dict):
             if "$ref" in node:
                 return clean(defs[node["$ref"].rsplit("/", 1)[-1]])
-            return {k: clean(v) for k, v in node.items() if k != "title"}
+            # "title" is Pydantic's label for a schema, except inside "properties", where
+            # the keys are field names: an event's "title" field must survive.
+            return {k: (fields(v) if k == "properties" else clean(v))
+                    for k, v in node.items() if k != "title"}
         if isinstance(node, list):
             return [clean(v) for v in node]
         return node
+
+    def fields(properties: dict[str, Any]) -> dict[str, Any]:
+        return {name: clean(field) for name, field in properties.items()}
 
     cleaned: dict[str, Any] = clean(schema)
     cleaned.setdefault("properties", {})

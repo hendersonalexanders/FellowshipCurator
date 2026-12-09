@@ -32,6 +32,18 @@ def test_schema_inlines_nested_models_and_drops_titles() -> None:
     assert schema["required"] == ["day"]
 
 
+def test_a_field_named_title_survives_the_title_cleanup() -> None:
+    """Pydantic's "title" labels are dropped, but a field called "title" is real. Losing
+    it once made every Qwen3-VL model leave event titles out of its tool calls."""
+    from fellowship_curator.agent.tools.curator import CreateEventsArgs, FindDuplicatesArgs
+
+    for model in (FindDuplicatesArgs, CreateEventsArgs):
+        item = json_schema(model)["properties"]["events"]["items"]
+        assert item["properties"]["title"]["type"] == "string"
+        assert "title" not in item["properties"]["title"]  # its label is still dropped
+        assert set(item["required"]) <= set(item["properties"])
+
+
 def test_no_args_schema_is_an_empty_object() -> None:
     assert json_schema(NoArgs) == {"additionalProperties": False, "properties": {},
                                    "type": "object"}
