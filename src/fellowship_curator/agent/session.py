@@ -26,7 +26,12 @@ from fellowship_curator.agent.prompts import system_prompt, user_message
 from fellowship_curator.agent.providers import LLMProvider, ProviderError
 from fellowship_curator.agent.providers.fallback import FallbackProvider
 from fellowship_curator.agent.providers.groq import GroqProvider
-from fellowship_curator.agent.providers.ollama import DEFAULT_MODEL, DEFAULT_URL, OllamaProvider
+from fellowship_curator.agent.providers.ollama import (
+    DEFAULT_MODEL,
+    DEFAULT_NUM_CTX,
+    DEFAULT_URL,
+    OllamaProvider,
+)
 from fellowship_curator.agent.providers.retry import RetryingProvider
 from fellowship_curator.agent.store import RunStatus, RunStore
 from fellowship_curator.agent.tools import ToolRegistry
@@ -54,6 +59,7 @@ class AgentSettings:
     model: str = DEFAULT_MODEL
     ollama_url: str = DEFAULT_URL
     think: bool = False
+    num_ctx: int = DEFAULT_NUM_CTX  # the local model's context window, in tokens
     # Fall back to a hosted model (Groq) when the local one fails. Off unless the person
     # opts in: it sends the conversation, flyer text included, off this computer.
     allow_hosted: bool = False
@@ -76,7 +82,8 @@ type ProviderFactory = Callable[[AgentSettings], LLMProvider]
 def build_provider(settings: AgentSettings) -> LLMProvider:
     """Local first, retried; then the hosted fallback if the person allowed it."""
     chain: list[LLMProvider] = [RetryingProvider(
-        OllamaProvider(settings.model, settings.ollama_url, think=settings.think))]
+        OllamaProvider(settings.model, settings.ollama_url, think=settings.think,
+                       num_ctx=settings.num_ctx))]
     if settings.allow_hosted and GroqProvider.configured():
         chain.append(RetryingProvider(GroqProvider(settings.hosted_model)))
     return chain[0] if len(chain) == 1 else FallbackProvider(chain)

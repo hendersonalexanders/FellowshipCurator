@@ -30,6 +30,18 @@ from fellowship_curator.agent.types import (
 DEFAULT_URL = "http://127.0.0.1:11434"
 DEFAULT_MODEL = "qwen3:8b"
 
+# Ollama cuts a prompt that doesn't fit its context window without any error, so a long
+# conversation would lose its start (instructions, the request, earlier tool results).
+# We set the window explicitly instead of relying on Ollama's default (which has changed
+# between versions), and refuse prompts that probably won't fit.
+# 8192 tokens of qwen3:8b KV cache is about 1.2 GB of RAM: affordable on a CPU-only PC.
+DEFAULT_NUM_CTX = 8192
+# Room kept free for the reply. qwen3 with thinking off answers in a few hundred tokens.
+REPLY_RESERVE = 1024
+# A deliberately low characters-per-token ratio (English prose is ~4, JSON ~3), so the
+# estimate errs towards "too long".
+_CHARS_PER_TOKEN = 3
+
 
 class OllamaProvider:
     name = "ollama"
@@ -41,10 +53,14 @@ class OllamaProvider:
         *,
         timeout: float = 300.0,  # the first call loads the model; CPU-only machines are slow
         think: bool | None = False,  # qwen3 "thinking": better reasoning, much slower
+        num_ctx: int = DEFAULT_NUM_CTX,
         client: httpx.Client | None = None,
     ) -> None:
+        if num_ctx <= REPLY_RESERVE:
+            raise ValueError(f"num_ctx must be more than {REPLY_RESERVE}, got {num_ctx}")
         self.model = model
         self.think = think
+        self.num_ctx = num_ctx
         self._client = client or httpx.Client(base_url=base_url, timeout=timeout)
 
     def chat(self, messages: Sequence[Message], tools: Sequence[ToolSpec] = ()) -> ChatResult:
@@ -53,12 +69,22 @@ class OllamaProvider:
             "model": self.model,
             "messages": [_message_to_wire(m) for m in messages],
             "stream": False,
-            "options": {"temperature": 0},
+            "options": {"temperature": 0, "num_ctx": self.num_ctx},
         }
         if tools:
             body["tools"] = [_tool_to_wire(t) for t in tools]
         if self.think is not None:
             body["think"] = self.think
+
+        estimate = estimate_tokens(body)
+        if estimate + REPLY_RESERVE > self.num_ctx:
+            # Not retryable: the same prompt won't fit next time either. A fallback
+            # provider with a bigger window (Groq) can still take over.
+            raise ProviderError(
+                f"The conversation is too long for the local model (about {estimate:,} "
+                f"tokens; its window is {self.num_ctx:,}, with {REPLY_RESERVE:,} kept "
+                f"for the reply). Ollama would silently drop part of it, so it wasn't sent."
+            )
 
         started = time.perf_counter()
         try:
@@ -94,6 +120,16 @@ class OllamaProvider:
             latency_s=latency,
             stop_reason=stop,
         )
+
+
+def estimate_tokens(body: dict[str, Any]) -> int:
+    """A rough, high-side token count for the messages and tool definitions in a request.
+    Ollama has no tokenizer endpoint, so this counts characters; the chat template adds a
+    little on top, which the low characters-per-token ratio covers."""
+    text = json.dumps(body["messages"], ensure_ascii=False)
+    if "tools" in body:
+        text += json.dumps(body["tools"], ensure_ascii=False)
+    return len(text) // _CHARS_PER_TOKEN + 1
 
 
 def _tool_to_wire(tool: ToolSpec) -> dict[str, Any]:
