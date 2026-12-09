@@ -15,6 +15,7 @@ import argparse
 import sqlite3
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from fellowship_curator import db, paths
@@ -23,6 +24,9 @@ from fellowship_curator.agent.session import AgentSession, AgentSettings, Progre
 from fellowship_curator.agent.store import RunStore
 from fellowship_curator.agent.tools.curator import Extractor
 from fellowship_curator.agent.tracing import format_trace, load_trace
+
+if TYPE_CHECKING:
+    from fellowship_curator.llm.service import LlmService
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -36,6 +40,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("request")
     run.add_argument("--image", type=Path, action="append", default=[],
                      help="attach an image (repeatable)")
+    run.add_argument("--ollama", action="store_true",
+                     help="run on Ollama instead of the bundled engine")
     run.add_argument("--model", default=None, help="Ollama model (default qwen3:8b)")
     run.add_argument("--allow-hosted", action="store_true",
                      help="fall back to Groq (GROQ_API_KEY) if the local model fails")
@@ -67,14 +73,18 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _run(conn: sqlite3.Connection, args: argparse.Namespace) -> int:
+    from fellowship_curator.llm.service import LlmService
+
     overrides: dict[str, object] = {}
+    if getattr(args, "ollama", False) or getattr(args, "model", None):
+        overrides["backend"] = "ollama"
     if getattr(args, "model", None):
         overrides["model"] = args.model
     if getattr(args, "allow_hosted", False):
         overrides["allow_hosted"] = True
-    extract = _extractor()
-    session = AgentSession(conn, approver=cli_approver, extract=extract,
-                           settings=AgentSettings.from_env(**overrides),
+    service = LlmService.for_app()
+    session = AgentSession(conn, approver=cli_approver, extract=_extractor(service),
+                           llm=service, settings=AgentSettings.from_env(**overrides),
                            tz=_local_zone(), trace_dir=paths.agent_traces_dir(),
                            observers=[ProgressObserver(lambda line: print(f"  · {line}"))])
     if args.command == "resume":
@@ -93,11 +103,9 @@ def _run(conn: sqlite3.Connection, args: argparse.Namespace) -> int:
     return 0 if result.answer is not None else 2
 
 
-def _extractor() -> Extractor | None:
+def _extractor(service: LlmService) -> Extractor | None:
     from fellowship_curator.agent.session import llm_extractor
-    from fellowship_curator.llm.service import LlmService
 
-    service = LlmService.for_app()
     if not service.ready:
         print(f"(Image reading is unavailable: {service.unavailable_reason()})", file=sys.stderr)
         return None

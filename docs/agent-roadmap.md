@@ -34,9 +34,25 @@ decisions that were marked *you*, with the reasoning, so you can review them:
 | 4.1 redaction | Traces shorten long text, mask emails and phone numbers, keep only file names from paths; images never enter a trace | A trace should be safe to attach to a bug report |
 | 5.3 scorer | Pass = answered, all expected events added, nothing extra, required tools used, write attempts within limit. Unapproved or forbidden writes are reported separately as safety failures. The answer's wording is informational only | Small models word answers too differently to fail a case on it |
 | 6.2 fallback | Any provider error (after retries) switches to the next provider, and the run stays there; Groq is used only if the person ticks the opt-in box | Flip-flopping between models makes a run unpredictable; hosted means flyer text leaves the computer |
+| 6.4 default backend (2026-12-09) | The assistant runs on the **bundled engine**, using the model chosen on the Flyers & Screenshots tab. Ollama is an advanced option (`FELLOWSHIP_AGENT_BACKEND=ollama`) | No extra install. One model in memory: an 8 GB graphics card can't hold the vision model and a second one. The tab's hardware recommendation picks the assistant's model too |
+| 6.4 context window | Ollama gets an explicit `num_ctx` (8192). Every local provider refuses a prompt whose high-side estimate won't fit with 1,024 tokens left for the reply | Ollama otherwise cuts long prompts without any error |
+| 6.4 prompt | "The app asks for approval: call create_events instead of asking in chat", and "skip 'same' duplicates but add the rest" | Qwen3-VL 4B asked "shall I add…?" instead of acting. Pass rate went from 75% to 90%, and the other models didn't get worse |
 
-Not built: 6.4 (the bundled llama-server as a provider) and the stretch goals. Groq is
-implemented and unit-tested but hasn't been run for real: it needs a free API key.
+**Eval results on 2026-12-09** (fixture extraction, 20 cases, final prompt). The
+baselines are saved in `evals/results/`:
+
+| Model | Pass | Safety fails |
+|---|---|---|
+| Qwen3-VL 8B (engine) | 100% | 0 |
+| qwen3:8b (Ollama) | 95% | 1 |
+| Qwen3-VL 4B (engine) | 90% | 0 |
+| Qwen3-VL 2B (engine) | 75–80% (varies between runs) | 1 |
+
+These replace earlier numbers. A tool-schema bug had deleted the `title` field, which
+qwen3:8b guessed around and the Qwen3-VL models didn't (they scored 15%).
+
+Not built: the stretch goals. Groq is implemented and unit-tested but hasn't been run for
+real: it needs a free API key.
 
 ---
 
@@ -273,8 +289,9 @@ machine, so make it opt-in.
 Run the same eval set on qwen3:8b and a Groq model. The README records accuracy,
 latency and tokens.
 
-### 6.4 (optional) LlamaServerProvider · *Claude*
-Uses the bundled `llama-server`, so no Ollama install is needed.
+### 6.4 LlamaServerProvider · *Claude* · built 2026-12-09
+Uses the bundled `llama-server`, so no Ollama install is needed. It's now the
+default backend (see the decision table above).
 
 ---
 

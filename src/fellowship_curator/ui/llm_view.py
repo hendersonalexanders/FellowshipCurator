@@ -892,14 +892,7 @@ class ParsePage(QWidget):
     # ---- state --------------------------------------------------------------------------
 
     def refresh_model_label(self) -> None:
-        settings = self._service.settings()
-        spec = settings.model
-        if spec and self._service.ready:
-            where = settings.device_name or ("processor" if settings.device == "none"
-                                             else settings.device)
-            self.model_label.setText(f"{spec.display_name} on {where}")
-        else:
-            self.model_label.setText("No model set up")
+        self.model_label.setText(self._service.model_summary() or "No model set up")
 
     def _update_buttons(self) -> None:
         busy = self.is_busy()

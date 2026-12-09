@@ -81,7 +81,7 @@ def test_flyer_to_review_queue(qtbot: QtBot, conn: sqlite3.Connection, tmp_path:
     text = widget.output.toPlainText()
     assert "You: Add the events from this flyer  [flyer.png]" in text
     assert "extract_events: ok" in text
-    assert "Agent: Added 2 events to the Review Queue." in text
+    assert "Assistant: Added 2 events to the Review Queue." in text
     assert widget.status.text() == "Done in 3 steps."
 
 
@@ -94,7 +94,7 @@ def test_declining_writes_nothing(qtbot: QtBot, conn: sqlite3.Connection,
     run(qtbot, widget, "Add a bake sale on Dec 12 and a carol sing on Dec 19")
 
     assert Repository(conn).pending_queue() == []
-    assert "Agent: OK, nothing added." in widget.output.toPlainText()
+    assert "Assistant: OK, nothing added." in widget.output.toPlainText()
 
 
 def test_model_unreachable_is_explained(qtbot: QtBot, conn: sqlite3.Connection,

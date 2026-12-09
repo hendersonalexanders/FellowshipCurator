@@ -15,7 +15,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, tzinfo
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from zoneinfo import ZoneInfo
 
 from fellowship_curator.agent.approval import Approver
@@ -26,6 +26,7 @@ from fellowship_curator.agent.prompts import system_prompt, user_message
 from fellowship_curator.agent.providers import LLMProvider, ProviderError
 from fellowship_curator.agent.providers.fallback import FallbackProvider
 from fellowship_curator.agent.providers.groq import GroqProvider
+from fellowship_curator.agent.providers.llama_server import LlamaServerProvider
 from fellowship_curator.agent.providers.ollama import (
     DEFAULT_MODEL,
     DEFAULT_NUM_CTX,
@@ -52,14 +53,22 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 ALLOW_HOSTED_ENV = "FELLOWSHIP_AGENT_ALLOW_HOSTED"
+BACKEND_ENV = "FELLOWSHIP_AGENT_BACKEND"
+
+
+type Backend = Literal["engine", "ollama"]
 
 
 @dataclass(frozen=True, slots=True)
 class AgentSettings:
-    model: str = DEFAULT_MODEL
+    # "engine": the bundled engine, running the model chosen on the Flyers & Screenshots
+    # tab (no extra install, one model in memory). "ollama": a separate Ollama install
+    # (an advanced option, set with FELLOWSHIP_AGENT_BACKEND=ollama).
+    backend: Backend = "engine"
+    model: str = DEFAULT_MODEL  # the Ollama model, for backend "ollama"
     ollama_url: str = DEFAULT_URL
     think: bool = False
-    num_ctx: int = DEFAULT_NUM_CTX  # the local model's context window, in tokens
+    num_ctx: int = DEFAULT_NUM_CTX  # Ollama's context window, in tokens
     # Fall back to a hosted model (Groq) when the local one fails. Off unless the person
     # opts in: it sends the conversation, flyer text included, off this computer.
     allow_hosted: bool = False
@@ -72,6 +81,11 @@ class AgentSettings:
     def from_env(cls, **overrides: object) -> AgentSettings:
         allow = os.environ.get(ALLOW_HOSTED_ENV, "").lower() in {"1", "true", "yes"}
         values: dict[str, object] = {"allow_hosted": allow}
+        backend = os.environ.get(BACKEND_ENV, "").strip().lower()
+        if backend in ("engine", "ollama"):
+            values["backend"] = backend
+        elif backend:
+            log.warning("Ignoring %s=%r: use engine or ollama", BACKEND_ENV, backend)
         values.update(overrides)
         return cls(**values)  # type: ignore[arg-type]
 
@@ -79,11 +93,20 @@ class AgentSettings:
 type ProviderFactory = Callable[[AgentSettings], LLMProvider]
 
 
-def build_provider(settings: AgentSettings) -> LLMProvider:
-    """Local first, retried; then the hosted fallback if the person allowed it."""
-    chain: list[LLMProvider] = [RetryingProvider(
-        OllamaProvider(settings.model, settings.ollama_url, think=settings.think,
-                       num_ctx=settings.num_ctx))]
+def build_provider(settings: AgentSettings, llm: LlmService | None = None,
+                   cancel: threading.Event | None = None) -> LLMProvider:
+    """Local first, retried; then the hosted fallback if the person allowed it.
+    The engine backend needs the app's `llm` service; `cancel` lets Stop end a model
+    call mid-way (Ollama calls can't be interrupted, so it only applies to the engine)."""
+    local: LLMProvider
+    if settings.backend == "engine":
+        if llm is None:
+            raise ValueError("the engine backend needs the app's LlmService")
+        local = LlamaServerProvider(llm, cancel=cancel)
+    else:
+        local = OllamaProvider(settings.model, settings.ollama_url, think=settings.think,
+                               num_ctx=settings.num_ctx)
+    chain: list[LLMProvider] = [RetryingProvider(local)]
     if settings.allow_hosted and GroqProvider.configured():
         chain.append(RetryingProvider(GroqProvider(settings.hosted_model)))
     return chain[0] if len(chain) == 1 else FallbackProvider(chain)
@@ -131,7 +154,10 @@ class AgentSession:
     settings: AgentSettings = field(default_factory=AgentSettings)
     tz: tzinfo = field(default_factory=lambda: ZoneInfo("America/Chicago"))
     today: Callable[[], date] = date.today
-    provider_factory: ProviderFactory = build_provider
+    # The app's model service: reads flyers, and runs the model for the engine backend.
+    llm: LlmService | None = None
+    # Replaces build_provider (tests and evals script or pick the model themselves).
+    provider_factory: ProviderFactory | None = None
     trace_dir: Path | None = None
     observers: Sequence[RunObserver] = ()
 
@@ -139,12 +165,17 @@ class AgentSession:
         self.store = RunStore(self.conn)
         self.repo = Repository(self.conn)
 
+    def _provider(self, cancel: threading.Event | None) -> LLMProvider:
+        if self.provider_factory is not None:
+            return self.provider_factory(self.settings)
+        return build_provider(self.settings, self.llm, cancel)
+
     def run(self, request: str, attachments: Sequence[Path] = (),
             cancel: threading.Event | None = None) -> RunReport:
         run_id = self.store.start(request, attachments)
         today = self.today()
         tools = curator_tools(self._context(today, attachments, request))
-        convo = Conversation(self.provider_factory(self.settings),
+        convo = Conversation(self._provider(cancel),
                              system_prompt(today, _tz_name(self.tz)), tools.specs())
         return self._drive(run_id, convo, user_message(request, attachments), tools, today,
                            cancel, request)
@@ -162,8 +193,7 @@ class AgentSession:
         context = self._context(today, record.attachments, record.request)
         context.found.extend(found_in_transcript(messages))
         tools = curator_tools(context)
-        convo = Conversation.restore(self.provider_factory(self.settings), messages,
-                                     tools.specs())
+        convo = Conversation.restore(self._provider(cancel), messages, tools.specs())
         return self._drive(run_id, convo, None, tools, today, cancel, record.request)
 
     def _context(self, today: date, attachments: Sequence[Path],

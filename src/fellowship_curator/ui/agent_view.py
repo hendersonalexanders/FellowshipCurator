@@ -17,7 +17,7 @@ from datetime import date
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QSettings, Qt, QThreadPool, Signal, Slot
-from PySide6.QtGui import QDragEnterEvent, QDropEvent
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -44,7 +44,6 @@ from fellowship_curator.agent.session import (
     ProgressObserver,
     ProviderFactory,
     RunReport,
-    build_provider,
     llm_extractor,
 )
 from fellowship_curator.agent.store import RunRecord, RunStore
@@ -191,7 +190,7 @@ class AgentView(QWidget):
         settings: QSettings | None = None,
         *,
         db_path: Path | None = None,
-        provider_factory: ProviderFactory = build_provider,
+        provider_factory: ProviderFactory | None = None,  # default: build_provider
         ask: Callable[[ApprovalRequest, QWidget], Approval] = ApprovalDialog.ask,
         today: Callable[[], date] = date.today,
     ) -> None:
@@ -252,7 +251,12 @@ class AgentView(QWidget):
         inputs.addWidget(self.request, 3)
         inputs.addWidget(self.attachments, 2)
         inputs.addLayout(files)
+        self.model_label = QLabel()
+        self.model_label.setToolTip("The assistant uses the model set up on the "
+                                    "Flyers & Screenshots tab. Change it there.")
         buttons = QHBoxLayout()
+        buttons.addWidget(self.model_label)
+        buttons.addSpacing(16)
         buttons.addWidget(self.hosted, 1)
         buttons.addWidget(self.stop_button)
         buttons.addWidget(self.run_button)
@@ -268,7 +272,23 @@ class AgentView(QWidget):
         self._interrupted: list[RunRecord] = []
         self._store.recover_interrupted()
         self.refresh_interrupted()
+        self.refresh_model_label()
         self._update_buttons()
+
+    def refresh_model_label(self) -> None:
+        """Which model runs the assistant. Refreshed whenever the tab is shown, since the
+        model can be changed on the Flyers & Screenshots tab meanwhile."""
+        settings = AgentSettings.from_env()
+        if settings.backend == "ollama":
+            self.model_label.setText(f"Model: {settings.model} (Ollama)")
+        elif summary := self._llm.model_summary():
+            self.model_label.setText(f"Model: {summary}")
+        else:
+            self.model_label.setText("No model yet: set one up on the Flyers & Screenshots tab")
+
+    def showEvent(self, event: QShowEvent) -> None:
+        self.refresh_model_label()
+        super().showEvent(event)
 
     # ---- attachments --------------------------------------------------------------------
 
@@ -338,10 +358,11 @@ class AgentView(QWidget):
         def work(cancel: threading.Event, progress: Callable[[str], None]) -> RunReport:
             conn = db.connect(db_path)
             try:
-                extract = llm_extractor(llm.bound(cancel), cancel) if llm.ready else None
+                bound = llm.bound(cancel)
+                extract = llm_extractor(bound, cancel) if llm.ready else None
                 session = AgentSession(
                     conn, approver=approver.bind(cancel), extract=extract, settings=settings,
-                    tz=local_zone(), today=today, provider_factory=factory,
+                    tz=local_zone(), today=today, llm=bound, provider_factory=factory,
                     trace_dir=agent_traces_dir(),
                     observers=[ProgressObserver(progress)])
                 return job(session, cancel)
@@ -365,7 +386,7 @@ class AgentView(QWidget):
         assert isinstance(report, RunReport)
         result = report.result
         if result.answer is not None:
-            self._say(f"\nAgent: {result.answer}")
+            self._say(f"\nAssistant: {result.answer}")
             self.status.setText(f"Done in {result.steps} steps.")
         else:
             self._say(f"\nStopped: {result.error}")

@@ -128,3 +128,37 @@ def test_redaction() -> None:
     assert "Pictures" not in scrubbed and "flyer.png" in scrubbed
     assert scrubbed.endswith("more characters]")
     assert redact({"a": ["x@y.io"]}) == {"a": ["[email]"]}
+
+
+# ---- choosing the backend -----------------------------------------------------------------
+
+
+def test_engine_is_the_default_backend(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fellowship_curator.agent.providers.llama_server import LlamaServerProvider
+    from fellowship_curator.agent.providers.retry import RetryingProvider
+    from fellowship_curator.agent.session import BACKEND_ENV, build_provider
+    from fellowship_curator.llm.service import LlmService
+
+    monkeypatch.delenv(BACKEND_ENV, raising=False)
+    settings = AgentSettings.from_env()
+    assert settings.backend == "engine"
+    service = LlmService(Path("models"), Path("llm.json"), engine=None)
+    provider = build_provider(settings, service)
+    assert isinstance(provider, RetryingProvider)
+    assert isinstance(provider.inner, LlamaServerProvider)
+    with pytest.raises(ValueError, match="LlmService"):
+        build_provider(settings)  # the engine backend can't run without the app's service
+
+
+@pytest.mark.parametrize(("value", "expected"), [("ollama", "ollama"), ("Engine", "engine"),
+                                                 ("gpt", "engine")])
+def test_backend_from_environment(monkeypatch: pytest.MonkeyPatch, value: str,
+                                  expected: str) -> None:
+    from fellowship_curator.agent.providers.ollama import OllamaProvider
+    from fellowship_curator.agent.session import BACKEND_ENV, build_provider
+
+    monkeypatch.setenv(BACKEND_ENV, value)
+    settings = AgentSettings.from_env()
+    assert settings.backend == expected
+    if expected == "ollama":
+        assert isinstance(build_provider(settings).inner, OllamaProvider)  # type: ignore[attr-defined]

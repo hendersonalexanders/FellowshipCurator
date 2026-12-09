@@ -89,6 +89,17 @@ class LlmService:
     def ready(self) -> bool:
         return self.unavailable_reason() is None
 
+    def model_summary(self) -> str | None:
+        """The model in use and where it runs (e.g. Qwen3-VL 8B on NVIDIA GeForce RTX 4080),
+        or None when no model is ready."""
+        settings = self.settings()
+        spec = settings.model
+        if spec is None or not self.ready:
+            return None
+        where = settings.device_name or ("processor" if settings.device == CPU
+                                         else settings.device)
+        return f"{spec.display_name} on {where}"
+
     def config(self, device: str | None = None, model: ModelSpec | None = None) -> EngineConfig:
         """The engine setup for the saved model, or for `model` (evals compare models
         without changing what the person picked) on the saved device."""
