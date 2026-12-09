@@ -10,6 +10,7 @@ import sys
 from collections.abc import Callable
 from datetime import date
 
+from fellowship_curator.agent.conversation import Conversation
 from fellowship_curator.agent.providers import LLMProvider, ProviderError
 from fellowship_curator.agent.providers.ollama import OllamaProvider
 from fellowship_curator.agent.types import Message, ToolSpec
@@ -39,29 +40,22 @@ def round_trip(provider: LLMProvider, question: str) -> list[Message]:
     """Ask `question` with `get_today` available. If the model calls the tool, run it,
     send the result back, and ask the model again. Returns the whole transcript, ending
     with the model's last reply."""
-    messages = [Message.system(SYSTEM), Message.user(question)]
-    result = provider.chat(messages, [GET_TODAY])
-    messages.append(result.message)
 
+    conversation = Conversation(provider, SYSTEM, tools=[GET_TODAY])
 
-    today = "{}"
-    is_any_tool_calls = False
-    for toolCall in result.message.tool_calls:
-        is_any_tool_calls = True
-        if toolCall.name == GET_TODAY.name:
-            today = get_today()
-            messages.append(Message(
-                role="tool",
-                content=today,
-                tool_call_id=toolCall.id,
-                tool_name=toolCall.name
-            ))
-    if is_any_tool_calls:
-        result = provider.chat(messages, [GET_TODAY])
-        messages.append(result.message)
+    conversation.ask(question)
 
+    tool_calls = conversation.messages[len(conversation.messages)-1].tool_calls
 
-    return messages
+    for tool_call in tool_calls:
+        tool = FAKE_TOOLS[tool_call.name]
+        output = tool(**tool_call.arguments)
+        conversation.add_tool_result(tool_call,output)
+
+    if tool_calls:
+        conversation.ask()
+
+    return list(conversation.messages)
 
 
 def show(message: Message) -> str:

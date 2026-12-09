@@ -20,6 +20,7 @@ from fellowship_curator.agent.providers.base import ProviderError, check_inputs
 from fellowship_curator.agent.types import (
     ChatResult,
     Message,
+    StopReason,
     ToolCall,
     ToolSpec,
     Usage,
@@ -81,12 +82,17 @@ class OllamaProvider:
             )
 
         data = response.json()
+        message = _message_from_wire(data["message"])
+        stop: StopReason = "tool_calls" if message.tool_calls else "stop"
+        if data.get("done_reason") == "length":
+            stop = "length"
         return ChatResult(
-            message=_message_from_wire(data["message"]),
+            message=message,
             usage=Usage(data.get("prompt_eval_count", 0), data.get("eval_count", 0)),
             provider=self.name,
             model=self.model,
             latency_s=latency,
+            stop_reason=stop,
         )
 
 

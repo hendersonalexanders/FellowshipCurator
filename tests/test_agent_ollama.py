@@ -47,6 +47,18 @@ def test_tool_call_is_parsed_and_given_an_id() -> None:
     assert body["stream"] is False
 
 
+@pytest.mark.parametrize(("message", "done_reason", "expected"), [
+    ({"role": "assistant", "content": "Tuesday."}, "stop", "stop"),
+    ({"role": "assistant", "content": "",
+      "tool_calls": [{"function": {"name": "get_today", "arguments": {}}}]}, "stop", "tool_calls"),
+    ({"role": "assistant", "content": "It's Tues"}, "length", "length"),
+])
+def test_stop_reason(message: dict[str, Any], done_reason: str, expected: str) -> None:
+    p, _ = provider(lambda r: reply(message, done_reason=done_reason))
+
+    assert p.chat([Message.user("what day is it?")]).stop_reason == expected
+
+
 def test_string_arguments_are_decoded() -> None:
     p, _ = provider(lambda r: reply(
         {"role": "assistant", "content": "", "tool_calls": [

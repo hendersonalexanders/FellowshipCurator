@@ -1,0 +1,190 @@
+"""Putting a run together: the provider chain, the curator's tools, the system prompt,
+and the observers (run store, tracer, budget) that every run gets.
+
+    session = AgentSession(conn, approver=cli_approver, extract=llm_extractor(service))
+    report = session.run("Add the events from this flyer", [Path("flyer.png")])
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import sqlite3
+import threading
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import date, tzinfo
+from pathlib import Path
+from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
+
+from fellowship_curator.agent.approval import Approver
+from fellowship_curator.agent.conversation import Conversation
+from fellowship_curator.agent.dispatch import ToolOutcome
+from fellowship_curator.agent.loops import Limits, RunObserver, RunResult, run_agent
+from fellowship_curator.agent.prompts import system_prompt, user_message
+from fellowship_curator.agent.providers import LLMProvider, ProviderError
+from fellowship_curator.agent.providers.fallback import FallbackProvider
+from fellowship_curator.agent.providers.groq import GroqProvider
+from fellowship_curator.agent.providers.ollama import DEFAULT_MODEL, DEFAULT_URL, OllamaProvider
+from fellowship_curator.agent.providers.retry import RetryingProvider
+from fellowship_curator.agent.store import RunStatus, RunStore
+from fellowship_curator.agent.tools import ToolRegistry
+from fellowship_curator.agent.tools.curator import (
+    CuratorContext,
+    Extractor,
+    curator_tools,
+    found_in_transcript,
+)
+from fellowship_curator.agent.tracing import Tracer
+from fellowship_curator.agent.types import ChatResult
+from fellowship_curator.llm.drafts import DraftEvent
+from fellowship_curator.repository import Repository
+
+if TYPE_CHECKING:
+    from fellowship_curator.llm.service import LlmService
+
+log = logging.getLogger(__name__)
+
+ALLOW_HOSTED_ENV = "FELLOWSHIP_AGENT_ALLOW_HOSTED"
+
+
+@dataclass(frozen=True, slots=True)
+class AgentSettings:
+    model: str = DEFAULT_MODEL
+    ollama_url: str = DEFAULT_URL
+    think: bool = False
+    # Fall back to a hosted model (Groq) when the local one fails. Off unless the person
+    # opts in: it sends the conversation, flyer text included, off this computer.
+    allow_hosted: bool = False
+    hosted_model: str | None = None
+    max_steps: int = 12
+    timeout_s: float | None = 15 * 60
+    daily_token_budget: int | None = 2_000_000
+
+    @classmethod
+    def from_env(cls, **overrides: object) -> AgentSettings:
+        allow = os.environ.get(ALLOW_HOSTED_ENV, "").lower() in {"1", "true", "yes"}
+        values: dict[str, object] = {"allow_hosted": allow}
+        values.update(overrides)
+        return cls(**values)  # type: ignore[arg-type]
+
+
+type ProviderFactory = Callable[[AgentSettings], LLMProvider]
+
+
+def build_provider(settings: AgentSettings) -> LLMProvider:
+    """Local first, retried; then the hosted fallback if the person allowed it."""
+    chain: list[LLMProvider] = [RetryingProvider(
+        OllamaProvider(settings.model, settings.ollama_url, think=settings.think))]
+    if settings.allow_hosted and GroqProvider.configured():
+        chain.append(RetryingProvider(GroqProvider(settings.hosted_model)))
+    return chain[0] if len(chain) == 1 else FallbackProvider(chain)
+
+
+def llm_extractor(service: LlmService, cancel: threading.Event | None = None) -> Extractor:
+    """Read images with the app's bundled Qwen3-VL engine."""
+
+    def extract(path: Path, reference: date, warn: Callable[[str], None]) -> list[DraftEvent]:
+        return service.extract_image(path.read_bytes(), reference, cancel=cancel, warn=warn)
+
+    return extract
+
+
+@dataclass(frozen=True, slots=True)
+class RunReport:
+    run_id: str
+    result: RunResult
+    trace_path: Path | None = None
+
+
+class ProgressObserver(RunObserver):
+    """Plain-words progress lines for the person watching (CLI or the Agent tab)."""
+
+    def __init__(self, report: Callable[[str], None]) -> None:
+        self.report = report
+
+    def model_called(self, result: ChatResult) -> None:
+        calls = [c.name for c in result.message.tool_calls]
+        if calls:
+            self.report(f"Model ({result.model}, {result.latency_s:.1f}s) → {', '.join(calls)}")
+
+    def model_failed(self, error: ProviderError) -> None:
+        self.report(f"Model failed: {error}")
+
+    def tool_ran(self, outcome: ToolOutcome) -> None:
+        self.report(f"{outcome.call.name}: {outcome.status} ({outcome.duration_s:.1f}s)")
+
+
+@dataclass
+class AgentSession:
+    conn: sqlite3.Connection
+    approver: Approver
+    extract: Extractor | None = None
+    settings: AgentSettings = field(default_factory=AgentSettings)
+    tz: tzinfo = field(default_factory=lambda: ZoneInfo("America/Chicago"))
+    today: Callable[[], date] = date.today
+    provider_factory: ProviderFactory = build_provider
+    trace_dir: Path | None = None
+    observers: Sequence[RunObserver] = ()
+
+    def __post_init__(self) -> None:
+        self.store = RunStore(self.conn)
+        self.repo = Repository(self.conn)
+
+    def run(self, request: str, attachments: Sequence[Path] = (),
+            cancel: threading.Event | None = None) -> RunReport:
+        run_id = self.store.start(request, attachments)
+        today = self.today()
+        tools = curator_tools(self._context(today, attachments, request))
+        convo = Conversation(self.provider_factory(self.settings),
+                             system_prompt(today, _tz_name(self.tz)), tools.specs())
+        return self._drive(run_id, convo, user_message(request, attachments), tools, today,
+                           cancel, request)
+
+    def resume(self, run_id: str, cancel: threading.Event | None = None) -> RunReport:
+        """Continue an interrupted run from its saved transcript. Unanswered write
+        requests are put to the person again; replaying one is safe (ingest is
+        idempotent), so a crash between approving and recording can't add twice."""
+        record = self.store.get(run_id)
+        if not record.resumable:
+            raise ValueError(f"Run {run_id} is {record.status}, not interrupted")
+        self.store.set_status(run_id, RunStatus.RUNNING)
+        today = self.today()
+        messages = self.store.messages(run_id)
+        context = self._context(today, record.attachments, record.request)
+        context.found.extend(found_in_transcript(messages))
+        tools = curator_tools(context)
+        convo = Conversation.restore(self.provider_factory(self.settings), messages,
+                                     tools.specs())
+        return self._drive(run_id, convo, None, tools, today, cancel, record.request)
+
+    def _context(self, today: date, attachments: Sequence[Path],
+                 request: str) -> CuratorContext:
+        return CuratorContext(self.repo, self.tz, today, tuple(attachments), self.extract,
+                              request)
+
+    def _drive(self, run_id: str, convo: Conversation, question: str | None,
+               tools: ToolRegistry, today: date, cancel: threading.Event | None,
+               request: str) -> RunReport:
+        tracer = Tracer(run_id, request)
+        self.store.attach(run_id, convo)
+        approver = self.store.approver(run_id, tracer.approver(self.approver))
+        observers = [self.store.observer(run_id, today, self.settings.daily_token_budget),
+                     tracer, *self.observers]
+        limits = Limits(self.settings.max_steps, self.settings.timeout_s)
+        try:
+            result = run_agent(convo, question, tools, approver, limits,
+                               observers=observers, cancel=cancel)
+        except Exception as e:
+            log.exception("Agent run %s crashed", run_id)
+            self.store.set_status(run_id, RunStatus.FAILED, error=f"{type(e).__name__}: {e}")
+            raise
+        self.store.finish(run_id, result)
+        tracer.finish(result)
+        path = tracer.save(self.trace_dir) if self.trace_dir is not None else None
+        return RunReport(run_id, result, path)
+
+
+def _tz_name(tz: tzinfo) -> str:
+    return getattr(tz, "key", None) or str(tz)

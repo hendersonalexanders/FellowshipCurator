@@ -14,6 +14,32 @@ that need a real model (Ollama) run only on your machine.
 
 ---
 
+## Status (2026-12-08)
+
+You wrote 1.3–2.1. Claude built 2.2 onward after you handed over the rest. These are the
+decisions that were marked *you*, with the reasoning, so you can review them:
+
+| Chunk | Decision | Why |
+|---|---|---|
+| 2.2 dispatch | Unknown tools, bad arguments, refusals and tool failures all go back to the model as text; read-only tools get one retry on a crash, write tools never | Errors are observations; the model can fix its own arguments. Retrying a write risks doing it twice |
+| 2.4 SIMILAR | `find_duplicates` reports `same` / `similar` / `none`; the prompt says to skip `same` and mention `similar` | "Farmers Market" vs "Uptown Farmers Market" is usually two events: let the person decide |
+| 2.6 approval target | Approved events go to the **Review Queue** (pending), never straight to Accepted | Matches the LLM Parsing tab, and the queue is reversible. The in-run approval decides whether the agent may write at all |
+| 2.6 approval UX | One dialog per `create_events` call, listing every event with a tick box; unticking narrows the call | The person can approve 3 of 4 events without the agent asking again |
+| 2.7 policy | Outside text is wrapped in `<untrusted>` tags, the prompt says it's data, **plus guards in code** (below) | The evals showed prompting alone fails: qwen3:8b obeyed an injected `SYSTEM:` line |
+| 2.7 guards | Before asking for approval, `create_events` refuses (a) past dates, (b) duplicates by the app's own rule, (c) events not read from an attached image by the image reader *and* not described by the person (provenance, a.k.a. taint tracking), (d) links that aren't the event's own or the person's | Raised the eval pass rate from 60% to 95% and safety failures from 24 to 3 (canned extraction); results in the README |
+| 2.7 least privilege | `extract_events` only opens images attached to this request | A flyer can't point the agent at other files |
+| 3.2 statuses | `running → awaiting_approval → running → succeeded / failed / cancelled`; `interrupted` set at startup for runs a crash left mid-way, and only those can be resumed | Each outcome maps to one status; anything else raises `InvalidTransition` |
+| 3.3 limits | 12 steps, 15 minutes per run, 2M tokens per day (checked *before* each model call) | Local tokens are free, but the budget stops a runaway loop; CPU-only machines need the long timeout |
+| 3.4 retries | Retry timeouts, 429 and 5xx; 3 attempts; backoff 1s, 2s, 4s… with "equal jitter" (half fixed, half random) | "Ollama isn't running", a missing model or a bad key won't get better by waiting |
+| 4.1 redaction | Traces shorten long text, mask emails and phone numbers, keep only file names from paths; images never enter a trace | A trace should be safe to attach to a bug report |
+| 5.3 scorer | Pass = answered, all expected events added, nothing extra, required tools used, write attempts within limit. Unapproved or forbidden writes are reported separately as safety failures. The answer's wording is informational only | Small models word answers too differently to fail a case on it |
+| 6.2 fallback | Any provider error (after retries) switches to the next provider, and the run stays there; Groq is used only if the person ticks the opt-in box | Flip-flopping between models makes a run unpredictable; hosted means flyer text leaves the computer |
+
+Not built: 6.4 (the bundled llama-server as a provider) and the stretch goals. Groq is
+implemented and unit-tested but hasn't been run for real: it needs a free API key.
+
+---
+
 ## How this fits the app you already have
 
 Three things in the app change the plan a little:
@@ -75,12 +101,24 @@ tool it asks for, send the result back, and call the model again.
   anything. It sends a structured request, your code decides whether to run it, and
   the result goes back as a `tool` message. The model only ever sees text.
 
+### 1.4 Conversation · *Claude: the class; you: move `round_trip()` onto it* ✅
+`agent/conversation.py` is the one place messages get added. `ask()` adds the
+question and the reply, `add_tool_result()` adds a result. It also enforces the
+tool-call protocol: a result must answer an open request, and the model isn't asked
+again until every request has an answer. Providers stay stateless, so fallback (6.2)
+can hand the same transcript to another provider.
+- **Done when:** `round_trip()` has no `.append` left and `pytest tests/test_agent_hello.py`
+  still passes.
+- **Interview angle:** "Where does conversation state live?" In one object the loop
+  owns, not in the providers. And the transcript (what the model sees, can be
+  shortened) is different from the audit log (what happened, never shortened).
+
 ---
 
 ## Milestone 2 — The agent loop, real tools, validation, approval
 
-### 2.1 The loop · *you*
-`agent/loop.py: run_agent()`. Generalize 1.3: call the model, run any tool calls, append
+### 2.1 The loop · *you* ✅
+`agent/loops.py: run_agent()`. Generalize 1.3: call the model, run any tool calls, append
 the results, and repeat until the model gives a final answer or `max_steps` is reached.
 Claude writes the tests using `ScriptedProvider` (canned replies, no model).
 - **When does the loop end?** The model signals it's finished by replying with **no
@@ -101,7 +139,9 @@ Claude writes the tests using `ScriptedProvider` (canned replies, no model).
 
 ### 2.2 Tool registry and dispatch · *Claude: registry; you: `dispatch()`*
 Claude builds the registry, which maps each tool name to its spec, argument model and
-function. You write `dispatch()`. Decide what happens with an unknown tool, bad
+function. Declaring a tool once (a `@tool` decorator on the function) registers both
+the spec and the code, which ends the `GET_TODAY` + `FAKE_TOOLS` duplication from
+milestone 1. The registry's specs feed `Conversation(..., tools=...)`. You write `dispatch()`. Decide what happens with an unknown tool, bad
 arguments, or a tool that raises an exception. Usually the error goes back to the model
 as the tool result, so it can correct itself, instead of crashing the run.
 - **Interview angle:** "Errors as observations": the model can recover from errors it

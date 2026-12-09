@@ -1,5 +1,4 @@
-"""Milestone 1.3: round_trip() against a scripted provider. These fail until the
-TODO(human) in agent/hello.py is written."""
+"""Milestone 1.3/1.4: round_trip() against a scripted provider."""
 
 import json
 
@@ -17,6 +16,9 @@ def test_tool_call_then_answer() -> None:
 
     transcript = round_trip(provider, "What day is it?")
 
+    # The model can only call a tool it was told about.
+    _, first_tools = provider.calls[0]
+    assert [t.name for t in first_tools] == ["get_today"]
     assert [m.role for m in transcript] == ["system", "user", "assistant", "tool", "assistant"]
     # The tool message answers a request, so the request has to be in the transcript too.
     assert transcript[2].tool_calls == (call,)

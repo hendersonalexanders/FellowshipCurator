@@ -16,6 +16,7 @@ dependencies = [
     "icalendar>=7.0",
     "platformdirs>=4.4",
     "tzdata",  # zoneinfo has no system tz database on Windows
+    "pydantic>=2.12",  # agent tool schemas: validation + JSON Schema from one definition
 ]
 
 [project.optional-dependencies]
@@ -50,6 +51,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
 "src/fellowship_curator/ui/*" = ["RUF001"]  # en dashes and ellipses in user-facing text
+"src/fellowship_curator/agent/tools/curator.py" = ["RUF001"]  # same, in approval summaries
 "tests/*" = ["RUF001"]  # real event titles use curly quotes
 "src/fellowship_curator/llm/extract.py" = ["E501"]  # the prompt reads best unwrapped
 

@@ -9,6 +9,10 @@ from typing import Any, Literal
 
 Role = Literal["system", "user", "assistant", "tool"]
 
+# Why the model stopped writing. "length" means it ran out of output tokens: the reply
+# is cut off, even if it looks like a finished answer.
+StopReason = Literal["stop", "tool_calls", "length"]
+
 
 def new_call_id() -> str:
     return f"call_{uuid.uuid4().hex[:12]}"
@@ -46,6 +50,30 @@ class Message:
         return cls("tool", content, tool_call_id=call.id, tool_name=call.name)
 
 
+def message_to_dict(message: Message) -> dict[str, Any]:
+    """JSON-safe, for saving a transcript (resume) and for traces."""
+    data: dict[str, Any] = {"role": message.role, "content": message.content}
+    if message.tool_calls:
+        data["tool_calls"] = [{"id": c.id, "name": c.name, "arguments": c.arguments}
+                              for c in message.tool_calls]
+    if message.tool_call_id:
+        data["tool_call_id"] = message.tool_call_id
+    if message.tool_name:
+        data["tool_name"] = message.tool_name
+    return data
+
+
+def message_from_dict(data: dict[str, Any]) -> Message:
+    return Message(
+        role=data["role"],
+        content=data.get("content", ""),
+        tool_calls=tuple(ToolCall(c["name"], c["arguments"], c["id"])
+                         for c in data.get("tool_calls", ())),
+        tool_call_id=data.get("tool_call_id"),
+        tool_name=data.get("tool_name"),
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class ToolSpec:
     """What the model is told about a tool. `parameters` is a JSON Schema object."""
@@ -70,3 +98,4 @@ class ChatResult:
     provider: str
     model: str
     latency_s: float
+    stop_reason: StopReason = "stop"

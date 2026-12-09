@@ -34,8 +34,12 @@ def check_inputs(messages: Sequence[object], tools: Sequence[object]) -> None:
 
 
 class LLMProvider(Protocol):
-    name: str
-    model: str
+    # Read-only, so wrappers (retry, fallback) can report the provider they wrap.
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def model(self) -> str: ...
 
     def chat(self, messages: Sequence[Message], tools: Sequence[ToolSpec] = ()) -> ChatResult:
         ...

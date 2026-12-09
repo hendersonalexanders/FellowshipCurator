@@ -215,7 +215,7 @@ def test_main_window_tab_order(qtbot: QtBot, repo: Repository, tmp_path: Path) -
     win = MainWindow(repo, RunService(repo, {}), settings, FakeLlm(tmp_path, []))
     qtbot.addWidget(win)
     names = [win.tabs.tabText(i).split(" (")[0] for i in range(win.tabs.count())]
-    assert names == ["Review Queue", "Accepted", "LLM Parsing", "Integrations"]
+    assert names == ["Review Queue", "Accepted", "LLM Parsing", "Agent", "Integrations"]
 
 
 # ---- several images at once -----------------------------------------------------------
