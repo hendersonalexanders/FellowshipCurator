@@ -4,6 +4,7 @@
     python -m fellowship_curator.agent.evals --extract real        # read the rendered flyers too
     python -m fellowship_curator.agent.evals --repeat 3            # pass rates over 3 runs
     python -m fellowship_curator.agent.evals --provider groq       # compare a hosted model
+    python -m fellowship_curator.agent.evals --provider engine --model qwen3vl-4b
     python -m fellowship_curator.agent.evals --case inject-add-fake-event
     python -m fellowship_curator.agent.evals --save-baseline       # make this the bar to beat
 
@@ -28,6 +29,7 @@ from fellowship_curator.agent.evals.runner import (
 from fellowship_curator.agent.evals.scorer import CaseScore
 from fellowship_curator.agent.providers import LLMProvider
 from fellowship_curator.agent.providers.groq import GroqProvider
+from fellowship_curator.agent.providers.llama_server import LlamaServerProvider
 from fellowship_curator.agent.providers.ollama import DEFAULT_MODEL, OllamaProvider
 from fellowship_curator.agent.providers.retry import RetryingProvider
 from fellowship_curator.agent.session import AgentSettings, llm_extractor
@@ -41,8 +43,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m fellowship_curator.agent.evals")
     parser.add_argument("--extract", choices=["fixture", "real"], default="fixture")
     parser.add_argument("--repeat", type=int, default=1)
-    parser.add_argument("--provider", choices=["ollama", "groq"], default="ollama")
-    parser.add_argument("--model", default=None)
+    parser.add_argument("--provider", choices=["ollama", "groq", "engine"], default="ollama")
+    parser.add_argument("--model", default=None,
+                        help="for --provider engine, a catalog id such as qwen3vl-4b "
+                             "(default: the LLM Parsing tab's choice)")
     parser.add_argument("--think", action="store_true", help="qwen3 thinking mode (slower)")
     parser.add_argument("--case", action="append", default=[], help="only these case ids")
     parser.add_argument("--category", action="append", default=[])
@@ -58,16 +62,31 @@ def main(argv: list[str] | None = None) -> int:
 
     model = args.model or (DEFAULT_MODEL if args.provider == "ollama" else None)
 
+    service = None
+    if args.provider == "engine" or args.extract == "real":
+        from fellowship_curator.llm.service import LlmService
+
+        service = LlmService.for_app()
+    spec = None
+    if args.provider == "engine" and model:
+        from fellowship_curator.llm.catalog import BY_ID
+
+        if model not in BY_ID:
+            print(f"Unknown model {model!r}; choose from {', '.join(BY_ID)}", file=sys.stderr)
+            return 1
+        spec = BY_ID[model]
+
     def provider_factory(settings: AgentSettings) -> LLMProvider:
         if args.provider == "groq":
             return RetryingProvider(GroqProvider(model), attempts=5, base_delay=4)
+        if args.provider == "engine":
+            assert service is not None
+            return RetryingProvider(LlamaServerProvider(service, model=spec))
         return RetryingProvider(OllamaProvider(model or DEFAULT_MODEL, think=args.think))
 
     real: Extractor | None = None
     if args.extract == "real":
-        from fellowship_curator.llm.service import LlmService
-
-        service = LlmService.for_app()
+        assert service is not None
         if not service.ready:
             print(f"Image reading isn't available: {service.unavailable_reason()}",
                   file=sys.stderr)

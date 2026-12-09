@@ -19,6 +19,7 @@ from dataclasses import replace
 from datetime import date, tzinfo
 from pathlib import Path
 
+from fellowship_curator.llm.catalog import ModelSpec
 from fellowship_curator.llm.download import is_downloaded
 from fellowship_curator.llm.drafts import DraftEvent, to_scraped
 from fellowship_curator.llm.engine import Engine, EngineConfig, find_engine
@@ -77,22 +78,30 @@ class LlmService:
                     "Fellowship Curator to restore it.")
         spec = self.settings().model
         if spec is None:
-            return "No model is set up yet. Open the LLM Parsing tab to download one."
+            return ("No model is set up yet. Open the Flyers & Screenshots tab to download "
+                    "one.")
         if not is_downloaded(self.models_root, spec):
-            return f"{spec.display_name} isn't downloaded. Open the LLM Parsing tab to get it."
+            return (f"{spec.display_name} isn't downloaded. Open the Flyers & Screenshots "
+                    "tab to get it.")
         return None
 
     @property
     def ready(self) -> bool:
         return self.unavailable_reason() is None
 
-    def config(self, device: str | None = None) -> EngineConfig:
-        if reason := self.unavailable_reason():
-            raise LlmUnavailable(reason)
+    def config(self, device: str | None = None, model: ModelSpec | None = None) -> EngineConfig:
+        """The engine setup for the saved model, or for `model` (evals compare models
+        without changing what the person picked) on the saved device."""
         settings = self.settings()
-        assert settings.model is not None
-        return EngineConfig(settings.model, self.models_root,
-                            device or self._current_device(settings))
+        if model is None:
+            if reason := self.unavailable_reason():
+                raise LlmUnavailable(reason)
+            assert settings.model is not None
+            model = settings.model
+        elif self.engine is None or not is_downloaded(self.models_root, model):
+            raise LlmUnavailable(f"{model.display_name} isn't downloaded, or the engine is "
+                                 "missing.")
+        return EngineConfig(model, self.models_root, device or self._current_device(settings))
 
     def _current_device(self, settings: LlmSettings) -> str:
         """The saved graphics card's engine id now. Ids are positions ("Vulkan0") and can

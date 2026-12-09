@@ -16,7 +16,12 @@ from typing import Any
 
 import httpx
 
-from fellowship_curator.agent.providers.base import ProviderError, check_inputs
+from fellowship_curator.agent.providers.base import (
+    REPLY_RESERVE,
+    ProviderError,
+    check_fits,
+    check_inputs,
+)
 from fellowship_curator.agent.types import (
     ChatResult,
     Message,
@@ -36,11 +41,6 @@ DEFAULT_MODEL = "qwen3:8b"
 # between versions), and refuse prompts that probably won't fit.
 # 8192 tokens of qwen3:8b KV cache is about 1.2 GB of RAM: affordable on a CPU-only PC.
 DEFAULT_NUM_CTX = 8192
-# Room kept free for the reply. qwen3 with thinking off answers in a few hundred tokens.
-REPLY_RESERVE = 1024
-# A deliberately low characters-per-token ratio (English prose is ~4, JSON ~3), so the
-# estimate errs towards "too long".
-_CHARS_PER_TOKEN = 3
 
 
 class OllamaProvider:
@@ -76,15 +76,7 @@ class OllamaProvider:
         if self.think is not None:
             body["think"] = self.think
 
-        estimate = estimate_tokens(body)
-        if estimate + REPLY_RESERVE > self.num_ctx:
-            # Not retryable: the same prompt won't fit next time either. A fallback
-            # provider with a bigger window (Groq) can still take over.
-            raise ProviderError(
-                f"The conversation is too long for the local model (about {estimate:,} "
-                f"tokens; its window is {self.num_ctx:,}, with {REPLY_RESERVE:,} kept "
-                f"for the reply). Ollama would silently drop part of it, so it wasn't sent."
-            )
+        check_fits(body, self.num_ctx, self.model)  # Ollama would silently cut it instead
 
         started = time.perf_counter()
         try:
@@ -120,16 +112,6 @@ class OllamaProvider:
             latency_s=latency,
             stop_reason=stop,
         )
-
-
-def estimate_tokens(body: dict[str, Any]) -> int:
-    """A rough, high-side token count for the messages and tool definitions in a request.
-    Ollama has no tokenizer endpoint, so this counts characters; the chat template adds a
-    little on top, which the low characters-per-token ratio covers."""
-    text = json.dumps(body["messages"], ensure_ascii=False)
-    if "tools" in body:
-        text += json.dumps(body["tools"], ensure_ascii=False)
-    return len(text) // _CHARS_PER_TOKEN + 1
 
 
 def _tool_to_wire(tool: ToolSpec) -> dict[str, Any]:

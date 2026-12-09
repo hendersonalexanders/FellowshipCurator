@@ -117,6 +117,8 @@ def run_agent(
         except OverBudget as e:
             return stop(Outcome.OVER_BUDGET, error=str(e))
         except ProviderError as e:
+            if cancel is not None and cancel.is_set():  # a provider that can stop mid-call
+                return stop(Outcome.CANCELLED, error="Stopped.")
             for observer in observers:
                 observer.model_failed(e)
             return stop(Outcome.PROVIDER_FAILED, error=str(e))

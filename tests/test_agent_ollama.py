@@ -8,12 +8,8 @@ import httpx
 import pytest
 
 from fellowship_curator.agent.providers import ProviderError
-from fellowship_curator.agent.providers.ollama import (
-    DEFAULT_NUM_CTX,
-    REPLY_RESERVE,
-    OllamaProvider,
-    estimate_tokens,
-)
+from fellowship_curator.agent.providers.base import REPLY_RESERVE, estimate_tokens
+from fellowship_curator.agent.providers.ollama import DEFAULT_NUM_CTX, OllamaProvider
 from fellowship_curator.agent.types import Message, ToolCall, ToolSpec
 
 TOOL = ToolSpec("get_today", "Today's date.", {"type": "object", "properties": {}})
