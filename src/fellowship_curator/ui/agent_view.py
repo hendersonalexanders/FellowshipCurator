@@ -1,4 +1,4 @@
-"""The Agent tab: ask in plain words ("add the events from this flyer and check for
+"""The Assistant tab: ask in plain words ("add the events from this flyer and check for
 duplicates"), attach images, watch the agent work, and approve anything it wants to write.
 
 The agent runs on a worker thread with its own database connection (WAL lets the two
@@ -74,7 +74,7 @@ class ApprovalDialog(QDialog):
     def __init__(self, request: ApprovalRequest, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.request = request
-        self.setWindowTitle("The agent wants to make a change")
+        self.setWindowTitle("The assistant wants to make a change")
         layout = QVBoxLayout(self)
         self.events: QListWidget | None = None
         if isinstance(request.args, CreateEventsArgs):
@@ -90,12 +90,12 @@ class ApprovalDialog(QDialog):
             self.events.itemChanged.connect(self._update_button)
             layout.addWidget(self.events)
         else:
-            layout.addWidget(QLabel(f"The agent wants to run {request.tool}:"))
+            layout.addWidget(QLabel(f"The assistant wants to run {request.tool}:"))
             details = QPlainTextEdit(request.summary)
             details.setReadOnly(True)
             layout.addWidget(details)
         self.note = QLineEdit()
-        self.note.setPlaceholderText("If you say no, tell the agent why (optional)")
+        self.note.setPlaceholderText("If you say no, tell the assistant why (optional)")
         layout.addWidget(self.note)
         self.buttons = QDialogButtonBox()
         self.yes = self.buttons.addButton("Add", QDialogButtonBox.ButtonRole.AcceptRole)
@@ -208,7 +208,7 @@ class AgentView(QWidget):
 
         self.request = QPlainTextEdit()
         self.request.setPlaceholderText(
-            "What should the agent do? For example: “Add the events from this flyer and "
+            "What should the assistant do? For example: “Add the events from this flyer and "
             "skip any I already have.”")
         self.request.setMaximumHeight(90)
         self.attachments = QListWidget()
@@ -264,7 +264,7 @@ class AgentView(QWidget):
         layout.addWidget(self.status)
 
         if self._db_path is None:
-            self.status.setText("The agent needs the app's database file (not available here).")
+            self.status.setText("The assistant needs the app's database file (not available here).")
         self._interrupted: list[RunRecord] = []
         self._store.recover_interrupted()
         self.refresh_interrupted()
@@ -371,7 +371,7 @@ class AgentView(QWidget):
             self._say(f"\nStopped: {result.error}")
             self.status.setText("Didn't finish." if result.outcome is not Outcome.CANCELLED
                                 else "Stopped.")
-        self.status_message.emit(f"Agent run {report.run_id}: {result.outcome}")
+        self.status_message.emit(f"Assistant run {report.run_id}: {result.outcome}")
         self.changed.emit()
 
     def _failed(self, error: str) -> None:

@@ -1,4 +1,5 @@
-"""Top-level window: Review Queue | Accepted | LLM Parsing | Integrations, plus a log panel."""
+"""Top-level window: Integrations | Flyers & Screenshots | Review Queue | Accepted |
+Assistant, plus a log panel."""
 
 import logging
 import sys
@@ -47,6 +48,12 @@ class _LogBridge(logging.Handler):
         self.signal.record.emit(self.format(record))
 
 
+# Named for what goes in, not the technique: the person using the app needn't know what
+# an LLM or an agent is. "&&" shows one "&" (a single "&" marks a keyboard shortcut).
+LLM_TAB = "Flyers && Screenshots"
+AGENT_TAB = "Assistant"
+
+
 class MainWindow(QMainWindow):
     def __init__(
         self,
@@ -70,12 +77,14 @@ class MainWindow(QMainWindow):
         self.agent_view = AgentView(repo.connection, llm, settings)
         self.integrations_view = IntegrationsView(service, llm)
 
+        # Left to right in the order events flow: where they come from, then reviewing,
+        # then what was accepted. The assistant can do any of it, so it sits at the end.
         self.tabs = QTabWidget()
+        self.tabs.addTab(self.integrations_view, "Integrations")
+        self.tabs.addTab(self.llm_view, LLM_TAB)
         self.tabs.addTab(self.queue_view, "")
         self.tabs.addTab(self.accepted_view, "")
-        self.tabs.addTab(self.llm_view, "LLM Parsing")
-        self.tabs.addTab(self.agent_view, "Agent")
-        self.tabs.addTab(self.integrations_view, "Integrations")
+        self.tabs.addTab(self.agent_view, AGENT_TAB)
         self.setCentralWidget(self.tabs)
 
         views = (self.queue_view, self.accepted_view, self.llm_view, self.agent_view,
@@ -175,8 +184,10 @@ class MainWindow(QMainWindow):
     def refresh(self) -> None:
         self.queue_view.refresh()
         self.accepted_view.refresh()
-        self.tabs.setTabText(0, f"Review Queue ({self.queue_view.count()})")
-        self.tabs.setTabText(1, f"Accepted ({self.accepted_view.count()})")
+        self.tabs.setTabText(self.tabs.indexOf(self.queue_view),
+                             f"Review Queue ({self.queue_view.count()})")
+        self.tabs.setTabText(self.tabs.indexOf(self.accepted_view),
+                             f"Accepted ({self.accepted_view.count()})")
 
     def _status(self, message: str) -> None:
         self.statusBar().showMessage(message, 10_000)

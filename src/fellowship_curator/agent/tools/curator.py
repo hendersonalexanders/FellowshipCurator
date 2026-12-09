@@ -34,7 +34,7 @@ from fellowship_curator.models import ScrapedEvent
 from fellowship_curator.repository import Repository
 
 SOURCE_ID = "agent"
-SOURCE_NAME = "Agent"
+SOURCE_NAME = "Assistant"  # what the person sees; the id stays "agent"
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
 MAX_IMAGE_BYTES = 40 * 1024 * 1024
 
@@ -100,7 +100,7 @@ class EventInput(BaseModel):
             cost=normalize_cost(self.cost),
             url=self.url,
             summary=self.summary,
-            source_label="Agent",
+            source_label=SOURCE_NAME,
         )
 
     @classmethod
@@ -240,7 +240,8 @@ def curator_tools(ctx: CuratorContext) -> ToolRegistry:
     def extract_events(args: ExtractEventsArgs) -> str:
         path = _attachment(ctx.attachments, args.image)
         if ctx.extract is None:
-            raise ToolError("Reading images isn't available: set up LLM Parsing first.")
+            raise ToolError("Reading images isn't available: set it up on the "
+                            "Flyers & Screenshots tab first.")
         if path.stat().st_size > MAX_IMAGE_BYTES:
             raise ToolError(f"{path.name} is too large to read.")
         warnings: list[str] = []
