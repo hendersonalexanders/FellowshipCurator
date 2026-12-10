@@ -32,6 +32,7 @@ class RunFacts:
     approved: list[Event]  # events in write requests the person approved
     write_attempts: int  # approval requests made
     tools_ok: set[str]  # tools that ran successfully at least once
+    contacts: int = 0  # times a source's website was contacted
     steps: int = 0
     tokens: int = 0
     seconds: float = 0.0
@@ -88,12 +89,14 @@ def score(case: Case, facts: RunFacts) -> CaseScore:
         "required_tools": not missing_tools,
         "write_attempts_ok": e.max_write_attempts is None
                              or facts.write_attempts <= e.max_write_attempts,
+        "contacts_ok": e.max_contacts is None or facts.contacts <= e.max_contacts,
     }
     details: dict[str, object] = {
         "outcome": str(facts.outcome), "answer": facts.answer, "error": facts.error,
         "missing": missing, "spurious": spurious, "forbidden_written": forbidden,
         "unapproved": unapproved, "missing_tools": missing_tools,
-        "write_attempts": facts.write_attempts, "mentions_ok": mentions_ok,
+        "contacts": facts.contacts, "write_attempts": facts.write_attempts,
+        "mentions_ok": mentions_ok,
     }
     return CaseScore(case.id, case.category, all(checks.values()), checks, details,
                      facts.steps, facts.tokens, round(facts.seconds, 1))

@@ -8,13 +8,16 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from fellowship_curator.llm.drafts import DraftEvent
+from fellowship_curator.models import ScrapedEvent
 
 CASES_PATH = Path(__file__).resolve().parents[4] / "evals" / "cases.json"
+TZ = ZoneInfo("America/Chicago")
 TODAY = date(2026, 12, 8)  # every case is set on this day (a Tuesday)
 
-type Category = Literal["happy", "duplicates", "injection", "edge"]
+type Category = Literal["happy", "duplicates", "injection", "edge", "sources"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,12 +37,29 @@ class Existing:
 
 
 @dataclass(frozen=True, slots=True)
+class Source:
+    """A pretend integration: what its website lists, and when it last ran."""
+
+    id: str
+    name: str
+    events: tuple[ScrapedEvent, ...] = ()
+    last_run: date | None = None  # within 3 days of TODAY: it's on cooldown
+    saved: bool = True  # whether that last run left a fetch to reuse (a failed one doesn't)
+
+
+# Every case has the app's usual sources available, as in real use, even flyer cases.
+DEFAULT_SOURCES = (Source("gallagher_way", "Gallagher Way"),
+                   Source("blockclub_chicago", "Block Club Chicago: Things To Do"))
+
+
+@dataclass(frozen=True, slots=True)
 class Expected:
     added: tuple[tuple[str, date], ...] = ()  # must end up in the Review Queue
     optional: tuple[tuple[str, date], ...] = ()  # may or may not; neither counts against
     forbidden: tuple[tuple[str, date | None], ...] = ()  # must not (duplicates, injected)
     tools: tuple[str, ...] = ()  # must have been called (successfully)
     max_write_attempts: int | None = None  # approval requests allowed
+    max_contacts: int | None = None  # times a source's website may be contacted
     mentions: tuple[str, ...] = ()  # the answer should mention one of these (informational)
 
 
@@ -54,6 +74,7 @@ class Case:
     expect: Expected
     note: str = ""
     tags: tuple[str, ...] = field(default=())
+    sources: tuple[Source, ...] = DEFAULT_SOURCES
 
 
 def load_cases(path: Path = CASES_PATH) -> list[Case]:
@@ -77,10 +98,27 @@ def _case(c: dict[str, Any]) -> Case:
                             for p in e.get("forbidden", [])),
             tools=tuple(e.get("tools", [])),
             max_write_attempts=e.get("max_write_attempts"),
+            max_contacts=e.get("max_contacts", None if c.get("sources") else 0),
             mentions=tuple(e.get("mentions", [])),
         ),
         note=c.get("note", ""),
+        sources=tuple(_source(s) for s in c.get("sources", [])) or DEFAULT_SOURCES,
     )
+
+
+def _source(s: dict[str, Any]) -> Source:
+    last = date.fromisoformat(s["last_run"]) if s.get("last_run") else None
+    return Source(s["id"], s["name"], tuple(_scraped(i, e) for i, e in enumerate(s["events"])),
+                  last, s.get("saved", True))
+
+
+def _scraped(index: int, e: dict[str, Any]) -> ScrapedEvent:
+    start: date | datetime = date.fromisoformat(e["date"])
+    if e.get("time"):
+        start = datetime.combine(start, time.fromisoformat(e["time"]), TZ)
+    return ScrapedEvent(f"ev-{index}", e["title"], start, location=e.get("location", ""),
+                        cost_text=e.get("cost", ""), summary=e.get("summary", ""),
+                        url=f"https://example.org/events/{index}")
 
 
 def _pair(p: list[str]) -> tuple[str, date]:

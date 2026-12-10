@@ -44,7 +44,7 @@ type Warn = Callable[[str], None]
 type Extractor = Callable[[Path, date, Warn], list[DraftEvent]]
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class CuratorContext:
     repo: Repository
     tz: tzinfo
@@ -55,6 +55,8 @@ class CuratorContext:
     # Every complete event extract_events has read this run: what flyers really say, as
     # read by the image reader rather than retyped by the agent.
     found: list[DraftEvent] = field(default_factory=list)
+    # The source that listed an event this run ("gallagher_way, number 2"), if one did.
+    listed_by: Callable[[str, date], str | None] = lambda title, day: None
 
 
 # ---- shared shapes ----------------------------------------------------------------------
@@ -299,6 +301,8 @@ def guard_event(
 ) -> tuple[EventInput | None, str]:
     """(the event as it may be written, or None to refuse it; why, in plain words).
 
+    Events a website listed this run are sent to add_from_source, which keeps their source.
+
     0. Not in the past: nobody needs last year's events, and a past date is usually a
        misread year ("Jan 1" read as this January) or a date the reader made up.
     1. Not a duplicate: the app's own rule says it isn't already in the app.
@@ -311,6 +315,9 @@ def guard_event(
     if event.start_date < ctx.today:
         return None, (f"it's dated before today ({ctx.today}): if the flyer gives no year, "
                       "it's probably next year")
+    if (listed := ctx.listed_by(event.title, event.start_date)) is not None:
+        # Added by hand it would lose its source, and the next Run would add it again.
+        return None, f"it's from a website: use add_from_source instead ({listed})"
     for existing_event, status in known:
         if match(event.title, event.start_date, existing_event.title,
                  _start_day(existing_event)) == SAME:

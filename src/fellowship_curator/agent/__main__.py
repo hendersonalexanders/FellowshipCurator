@@ -24,6 +24,7 @@ from fellowship_curator.agent.session import AgentSession, AgentSettings, Progre
 from fellowship_curator.agent.store import RunStore
 from fellowship_curator.agent.tools.curator import Extractor
 from fellowship_curator.agent.tracing import format_trace, load_trace
+from fellowship_curator.integrations import discover
 
 if TYPE_CHECKING:
     from fellowship_curator.llm.service import LlmService
@@ -85,6 +86,7 @@ def _run(conn: sqlite3.Connection, args: argparse.Namespace) -> int:
     service = LlmService.for_app()
     session = AgentSession(conn, approver=cli_approver, extract=_extractor(service),
                            llm=service, settings=AgentSettings.from_env(**overrides),
+                           registry=discover(), notify=lambda line: print(f"  {line}"),
                            tz=_local_zone(), trace_dir=paths.agent_traces_dir(),
                            observers=[ProgressObserver(lambda line: print(f"  · {line}"))])
     if args.command == "resume":

@@ -13,7 +13,7 @@ import sqlite3
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import date, tzinfo
+from datetime import UTC, date, datetime, tzinfo
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 from zoneinfo import ZoneInfo
@@ -21,8 +21,13 @@ from zoneinfo import ZoneInfo
 from fellowship_curator.agent.approval import Approver
 from fellowship_curator.agent.conversation import Conversation
 from fellowship_curator.agent.dispatch import ToolOutcome
-from fellowship_curator.agent.loops import Limits, RunObserver, RunResult, run_agent
-from fellowship_curator.agent.prompts import system_prompt, user_message
+from fellowship_curator.agent.loops import Limits, Outcome, RunObserver, RunResult, run_agent
+from fellowship_curator.agent.prompts import (
+    not_added_yet,
+    system_prompt,
+    user_message,
+    wants_adding,
+)
 from fellowship_curator.agent.providers import LLMProvider, ProviderError
 from fellowship_curator.agent.providers.fallback import FallbackProvider
 from fellowship_curator.agent.providers.groq import GroqProvider
@@ -42,10 +47,13 @@ from fellowship_curator.agent.tools.curator import (
     curator_tools,
     found_in_transcript,
 )
+from fellowship_curator.agent.tools.sources import Sources, add_source_tools, named_in
 from fellowship_curator.agent.tracing import Tracer
 from fellowship_curator.agent.types import ChatResult
+from fellowship_curator.integrations import Registry
 from fellowship_curator.llm.drafts import DraftEvent
 from fellowship_curator.repository import Repository
+from fellowship_curator.runner import RunService
 
 if TYPE_CHECKING:
     from fellowship_curator.llm.service import LlmService
@@ -158,6 +166,12 @@ class AgentSession:
     llm: LlmService | None = None
     # Replaces build_provider (tests and evals script or pick the model themselves).
     provider_factory: ProviderFactory | None = None
+    # The integrations the assistant may read (only enabled ones are offered).
+    registry: Registry = field(default_factory=dict)
+    # Messages from the app itself, shown to the person as they are: "Checking Gallagher
+    # Way…", or that an earlier fetch is used because of a cooldown.
+    notify: Callable[[str], None] = lambda message: None
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)  # for cooldowns
     trace_dir: Path | None = None
     observers: Sequence[RunObserver] = ()
 
@@ -174,9 +188,12 @@ class AgentSession:
             cancel: threading.Event | None = None) -> RunReport:
         run_id = self.store.start(request, attachments)
         today = self.today()
-        tools = curator_tools(self._context(today, attachments, request))
+        context = self._context(today, attachments, request)
+        tools = curator_tools(context)
+        has_sources = self._add_sources(tools, context, run_id, cancel)
         convo = Conversation(self._provider(cancel),
-                             system_prompt(today, _tz_name(self.tz)), tools.specs())
+                             system_prompt(today, _tz_name(self.tz), has_sources),
+                             tools.specs())
         return self._drive(run_id, convo, user_message(request, attachments), tools, today,
                            cancel, request)
 
@@ -193,6 +210,7 @@ class AgentSession:
         context = self._context(today, record.attachments, record.request)
         context.found.extend(found_in_transcript(messages))
         tools = curator_tools(context)
+        self._add_sources(tools, context, run_id, cancel)
         convo = Conversation.restore(self._provider(cancel), messages, tools.specs())
         return self._drive(run_id, convo, None, tools, today, cancel, record.request)
 
@@ -200,6 +218,19 @@ class AgentSession:
                  request: str) -> CuratorContext:
         return CuratorContext(self.repo, self.tz, today, tuple(attachments), self.extract,
                               request)
+
+    def _add_sources(self, tools: ToolRegistry, context: CuratorContext, run_id: str,
+                     cancel: threading.Event | None) -> bool:
+        sources = Sources(RunService(self.repo, self.registry, self.clock), self.repo, run_id,
+                          context.request, self.tz, context.today, self.notify, self.llm,
+                          cancel or threading.Event())
+        # A request about a flyer doesn't need the websites: leaving them out keeps small
+        # models on track, and nothing on the flyer can send the agent to one.
+        if context.attachments and not any(named_in(context.request, cls.display_name)
+                                           for cls in sources.enabled().values()):
+            return False
+        context.listed_by = sources.listed_by
+        return add_source_tools(tools, sources)
 
     def _drive(self, run_id: str, convo: Conversation, question: str | None,
                tools: ToolRegistry, today: date, cancel: threading.Event | None,
@@ -212,12 +243,19 @@ class AgentSession:
         limits = Limits(self.settings.max_steps, self.settings.timeout_s)
         try:
             result = run_agent(convo, question, tools, approver, limits,
-                               observers=observers, cancel=cancel)
+                               observers=observers, cancel=cancel,
+                               follow_up=lambda c: not_added_yet(
+                                   request, c.messages, [t.name for t in tools if t.writes]))
         except Exception as e:
             log.exception("Agent run %s crashed", run_id)
             self.store.set_status(run_id, RunStatus.FAILED, error=f"{type(e).__name__}: {e}")
             raise
         self.store.finish(run_id, result)
+        writes = {t.name for t in tools if t.writes}
+        if (result.outcome is Outcome.ANSWERED and wants_adding(request)
+                and not any(c.name in writes for m in result.messages for c in m.tool_calls)):
+            # Said by the app, because a small model may claim otherwise.
+            self.notify("⚠ Nothing was added in this run.")
         tracer.finish(result)
         path = tracer.save(self.trace_dir) if self.trace_dir is not None else None
         return RunReport(run_id, result, path)

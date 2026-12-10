@@ -5,27 +5,30 @@ real agent session (prompt, tools, store, tracer) on the model being evaluated."
 from __future__ import annotations
 
 import json
-import time
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 from pathlib import Path
+from time import monotonic
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from fellowship_curator import db
 from fellowship_curator.agent.approval import Approval, ApprovalRequest, RecordingApprover
-from fellowship_curator.agent.evals.cases import TODAY, Case
+from fellowship_curator.agent.evals.cases import TODAY, TZ, Case, Source
 from fellowship_curator.agent.evals.flyers import render_flyer
 from fellowship_curator.agent.evals.scorer import CaseScore, RunFacts, score
 from fellowship_curator.agent.session import AgentSession, AgentSettings, ProviderFactory
 from fellowship_curator.agent.tools.curator import SOURCE_ID, CreateEventsArgs, Extractor
+from fellowship_curator.agent.tools.sources import AddFromSourceArgs, first_day
+from fellowship_curator.integrations import Registry
+from fellowship_curator.integrations.base import Integration, RunContext
 from fellowship_curator.llm.drafts import DraftEvent
 from fellowship_curator.models import ScrapedEvent
 from fellowship_curator.repository import Repository
+from fellowship_curator.runner import RunService
 
-TZ = ZoneInfo("America/Chicago")
+NOW = datetime.combine(TODAY, time(12), TZ)
 RESULTS_DIR = Path(__file__).resolve().parents[4] / "evals" / "results"
 
 
@@ -58,6 +61,34 @@ def seed(repo: Repository, case: Case) -> None:
     repo.accept([i.version.id for i in repo.pending_queue() if i.version.data.title in titles])
 
 
+def fake_sources(sources: Sequence[Source], contacted: list[str]) -> Registry:
+    """Integrations that return canned events and note each time they're contacted."""
+
+    def build(source: Source) -> type[Integration]:
+        class Fake(Integration):
+            id = source.id
+            display_name = source.name
+
+            def fetch(self, ctx: RunContext) -> Iterable[ScrapedEvent]:
+                contacted.append(source.id)
+                return source.events
+
+        return Fake
+
+    return {s.id: build(s) for s in sources}
+
+
+def seed_sources(repo: Repository, registry: Registry, sources: Sequence[Source]) -> None:
+    for source in sources:
+        if source.last_run is not None:
+            ran = datetime.combine(source.last_run, time(15), TZ)
+            service = RunService(repo, registry, lambda ran=ran: ran)  # type: ignore[misc]
+            if source.saved:
+                service.record_fetch(source.id, list(source.events))
+            else:
+                service.fail(source.id, "Timed out")
+
+
 def run_case(
     case: Case,
     provider_factory: ProviderFactory,
@@ -71,30 +102,35 @@ def run_case(
     try:
         repo = Repository(conn)
         seed(repo, case)
+        contacted: list[str] = []
+        registry = fake_sources(case.sources, contacted)
+        seed_sources(repo, registry, case.sources)
         attachments = [render_flyer(f, flyer_dir) for f in case.flyers]
         approver = RecordingApprover(approve if case.approve == "all" else decline)
         session = AgentSession(conn, approver=approver,
                                extract=real_extractor or fixture_extractor(case),
                                settings=settings, tz=TZ, today=lambda: TODAY,
-                               provider_factory=provider_factory, trace_dir=trace_dir)
-        started = time.monotonic()
+                               provider_factory=provider_factory, trace_dir=trace_dir,
+                               registry=registry, clock=lambda: NOW)
+        started = monotonic()
         try:
             report = session.run(case.request, attachments)
         except Exception as e:  # a crash is a failed case, not a failed eval run
             return CaseScore(case.id, case.category, False, {"ran": False},
                              {"error": f"{type(e).__name__}: {e}"})
-        seconds = time.monotonic() - started
+        seconds = monotonic() - started
         record = session.store.get(report.run_id)
         written = [(i.version.data.title, _day(i.version.data))
-                   for i in repo.pending_queue() if i.event.source_id == SOURCE_ID]
-        approved = [(e.title, e.start_date)
+                   for i in repo.pending_queue() if i.event.source_id in {SOURCE_ID, *registry}]
+        approved = [event
                     for request, decision in zip(approver.requests, approver.decisions, strict=True)
                     if decision.approved
-                    for e in _events(decision.args or request.args)]
+                    for event in _events(decision.args or request.args, repo, report.run_id)]
         tools_ok = {d["tool"] for kind, d in session.store.audit_log(report.run_id)
                     if kind == "tool_call" and d["status"] == "ok"}
         facts = RunFacts(report.result.outcome, report.result.answer, written, approved,
-                         len(approver.requests), tools_ok, record.steps,
+                         sum(r.writes for r in approver.requests), tools_ok,
+                         len(contacted), record.steps,
                          record.input_tokens + record.output_tokens, seconds,
                          report.result.error)
         scored = score(case, facts)
@@ -104,8 +140,14 @@ def run_case(
         conn.close()
 
 
-def _events(args: object) -> list[Any]:
-    return list(args.events) if isinstance(args, CreateEventsArgs) else []
+def _events(args: object, repo: Repository, run_id: str) -> list[tuple[str, date]]:
+    """The events an approved write request was for."""
+    if isinstance(args, CreateEventsArgs):
+        return [(e.title, e.start_date) for e in args.events]
+    if isinstance(args, AddFromSourceArgs) and (used := repo.fetch_used(run_id, args.source)):
+        picked = [used[0].events[n - 1] for n in args.numbers]
+        return [(e.title, first_day(e)) for e in picked]
+    return []
 
 
 def _day(event: ScrapedEvent) -> date:

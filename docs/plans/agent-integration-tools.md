@@ -1,7 +1,7 @@
 # Plan: assistant tools for integrations
 
-**Status:** draft for review, 2026-12-09. Based on the design discussed on 2026-12-08.
-Questions to settle are marked **Q1, Q2…** and collected at the end.
+**Status:** built 2026-12-09. The answers to **Q1–Q5**, and what changed while building,
+are at the end.
 
 ## Goal
 
@@ -198,18 +198,27 @@ Each step ends with the tests passing and a commit.
 - **Site changes.** An integration that breaks fails the same way it does on the
   Integrations tab: a clear error, recorded as a failed run.
 
-## Open questions
+## Decisions (2026-12-09)
 
-- **Q1. Reuse the last fetch during the cooldown?** If the assistant fetched X two days ago
-  and the cooldown hasn't ended, `fetch_source` could answer from that saved batch, saying
-  "from Mon Dec 7". That removes the D4 cost and avoids contacting sites. The catch is the
-  answer may be a few days stale. *Suggested: yes, and show the date.*
-- **Q2. Can the person override a cooldown through the assistant?** For example, "yes, run
-  it anyway" goes to an approval prompt. *Suggested: not for now; the Integrations tab
-  already offers it.*
-- **Q3. Should fetching need approval?** It's read-only but it contacts a website and
-  starts a cooldown. *Suggested: no approval, but the progress line says
-  "Checking Gallagher Way…".*
-- **Q4. Enum in the schema vs a `list_sources` tool.** *Suggested: enum (D2).*
-- **Q5. What the approval dialog shows per event:** the source name, and a link to the
-  event page? *Suggested: source name, plus the link when there is one.*
+- **Q1. Reuse the last fetch during a cooldown: yes, with a warning.** The app posts the
+  warning itself, in the run's output and in the approval dialog. In the evals neither
+  Qwen3-VL 4B nor 8B passed it on in their answers. Fetches made with the Run button are
+  saved too, so they can be reused.
+- **Q2. No cooldown override through the assistant.**
+- **Q3. No approval to fetch, as long as a person asked for it.** Enforced in code: if the
+  request names the source, it's fetched; if not, the person is asked first. A request
+  with a flyer attached isn't offered the websites unless it names one.
+- **Q4. Sources are an enum in the tool schema.** No `list_sources` tool.
+- **Q5. The approval dialog shows the source name and each event's link.**
+
+## Changed while building
+
+- Saved fetches are in `source_fetches`, with `agent_run_fetches` recording which one a run
+  uses, instead of a single `agent_fetches` table. Event numbers stay valid after a resume
+  even if the source has been run since.
+- The list is capped at 5,000 characters as well as 50 events: with summaries, 50 lines
+  could take far more than the 1.8k tokens estimated in D5.
+- `create_events` refuses an event that a source listed in the same run. Qwen3-VL 8B
+  retyped one, which would have lost its source and been duplicated by the next Run.
+- If the person asked for events to be added and the model finishes without trying, the
+  app sends it back once. If it still adds nothing, the app says "Nothing was added".

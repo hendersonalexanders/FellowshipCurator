@@ -83,6 +83,7 @@ def run_agent(
     *,
     observers: Sequence[RunObserver] = (),
     cancel: threading.Event | None = None,
+    follow_up: Callable[[Conversation], str | None] = lambda convo: None,
     clock: Callable[[], float] = time.monotonic,
 ) -> RunResult:
     """Ask `question`, then keep running the tools the model asks for and asking again,
@@ -91,6 +92,9 @@ def run_agent(
     A step is one model call. The model gets at most `limits.max_steps` calls: if it's
     still asking for tools after the last one, stop with MAX_STEPS rather than call
     again. A reply cut off by the output limit is never treated as an answer.
+
+    `follow_up` sees each answer before it's accepted and may send the model back to work
+    by returning a message for it. It must stop doing so (the step limit still applies).
 
     With `question=None` the run continues a restored conversation: unanswered tool
     calls are run first (they may need approval again), then the model is asked.
@@ -137,6 +141,9 @@ def run_agent(
             if result.stop_reason == "length":
                 return stop(Outcome.TRUNCATED, error="The model's reply was cut off.")
             if not result.message.tool_calls:
+                if convo.steps < limits.max_steps and (more := follow_up(convo)) is not None:
+                    result = model_step(more)
+                    continue
                 return stop(Outcome.ANSWERED, answer=result.message.content)
             if convo.steps >= limits.max_steps:
                 return stop(Outcome.MAX_STEPS,

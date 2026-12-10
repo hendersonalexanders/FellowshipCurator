@@ -74,7 +74,8 @@ class MainWindow(QMainWindow):
         self.queue_view = QueueView(repo, names, settings)
         self.accepted_view = AcceptedView(repo)
         self.llm_view = LlmView(llm, repo)
-        self.agent_view = AgentView(repo.connection, llm, settings)
+        self.agent_view = AgentView(repo.connection, llm, settings,
+                                    registry=service.registry)
         self.integrations_view = IntegrationsView(service, llm)
 
         # Left to right in the order events flow: where they come from, then reviewing,
@@ -91,6 +92,8 @@ class MainWindow(QMainWindow):
                  self.integrations_view)
         for view in views:
             view.changed.connect(self.refresh)
+        # The assistant can fetch from a source, which changes its last run and cooldown.
+        self.agent_view.changed.connect(self.integrations_view.refresh)
         for view in views[1:]:
             view.status_message.connect(self._status)
 

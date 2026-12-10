@@ -85,6 +85,25 @@ _MIGRATIONS: list[str] = [
         calls         INTEGER NOT NULL DEFAULT 0
     );
     """,
+    # What integrations last returned, so the assistant can answer from it while a source
+    # is on cooldown, and which fetch each agent run used (its event numbers refer to it).
+    """
+    CREATE TABLE source_fetches (
+        id          INTEGER PRIMARY KEY,
+        source_id   TEXT NOT NULL,
+        fetched_at  TEXT NOT NULL,
+        events_json TEXT NOT NULL
+    );
+    CREATE INDEX idx_source_fetches_source ON source_fetches(source_id);
+
+    CREATE TABLE agent_run_fetches (
+        run_id    TEXT NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+        source_id TEXT NOT NULL,
+        fetch_id  INTEGER NOT NULL REFERENCES source_fetches(id) ON DELETE CASCADE,
+        reused    INTEGER NOT NULL,
+        PRIMARY KEY (run_id, source_id)
+    );
+    """,
 ]
 
 

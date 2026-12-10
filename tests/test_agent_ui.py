@@ -11,10 +11,11 @@ from PySide6.QtGui import QColor, QImage
 from pytestqt.qtbot import QtBot
 
 from fellowship_curator import db
-from fellowship_curator.agent.approval import Approval, ApprovalRequest
+from fellowship_curator.agent.approval import Approval, ApprovalRequest, Choice, Preview
 from fellowship_curator.agent.providers.scripted import ScriptedProvider
 from fellowship_curator.agent.store import RunStatus, RunStore
 from fellowship_curator.agent.tools.curator import CreateEventsArgs, EventInput
+from fellowship_curator.agent.tools.sources import AddFromSourceArgs, FetchSourceArgs
 from fellowship_curator.agent.types import Message, ToolCall
 from fellowship_curator.llm.drafts import DraftEvent
 from fellowship_curator.repository import Repository
@@ -175,3 +176,33 @@ def test_approval_dialog_no_with_a_note(qtbot: QtBot) -> None:
     dialog.reject()
 
     assert dialog.decision() == Approval.no("wrong date")
+
+
+def test_approval_dialog_for_a_source(qtbot: QtBot) -> None:
+    preview = Preview("From Gallagher Way", "This uses the previous fetch from Mon Dec 7.", (
+        Choice(2, "Sat Dec 12 · Winter Market", "https://example.org/market"),
+        Choice(5, "Wed Dec 16 · Skate Night", "file:///C:/Windows/notepad.exe")))
+    args = AddFromSourceArgs(source="gallagher_way", numbers=[2, 5])
+    dialog = ApprovalDialog(ApprovalRequest("add_from_source", args, "summary", preview))
+    qtbot.addWidget(dialog)
+    assert dialog.source is not None and dialog.source.text() == "From Gallagher Way"
+    assert dialog.warning is not None and "previous fetch" in dialog.warning.text()
+    assert dialog.events is not None
+    assert "https://example.org/market" in dialog.events.item(0).text()
+    dialog.events.setCurrentRow(0)
+    assert dialog.open_link.isEnabled()
+    dialog.events.setCurrentRow(1)
+    assert not dialog.open_link.isEnabled()  # only web links can be opened
+
+    dialog.events.item(0).setCheckState(Qt.CheckState.Unchecked)
+    dialog.accept()
+    assert dialog.decision().args == AddFromSourceArgs(source="gallagher_way", numbers=[5])
+
+
+def test_approval_dialog_for_checking_a_website(qtbot: QtBot) -> None:
+    args = FetchSourceArgs(source="gallagher_way")
+    dialog = ApprovalDialog(ApprovalRequest("fetch_source", args, "Get events from Gallagher Way?",
+                                            writes=False))
+    qtbot.addWidget(dialog)
+    assert dialog.windowTitle() == "The assistant wants to check a website"
+    assert (dialog.yes.text(), dialog.no.text()) == ("Allow", "Don't check")

@@ -37,16 +37,18 @@ decisions that were marked *you*, with the reasoning, so you can review them:
 | 6.4 default backend (2026-12-09) | The assistant runs on the **bundled engine**, using the model chosen on the Flyers & Screenshots tab. Ollama is an advanced option (`FELLOWSHIP_AGENT_BACKEND=ollama`) | No extra install. One model in memory: an 8 GB graphics card can't hold the vision model and a second one. The tab's hardware recommendation picks the assistant's model too |
 | 6.4 context window | Ollama gets an explicit `num_ctx` (8192). Every local provider refuses a prompt whose high-side estimate won't fit with 1,024 tokens left for the reply | Ollama otherwise cuts long prompts without any error |
 | 6.4 prompt | "The app asks for approval: call create_events instead of asking in chat", and "skip 'same' duplicates but add the rest" | Qwen3-VL 4B asked "shall I add…?" instead of acting. Pass rate went from 75% to 90%, and the other models didn't get worse |
+| Integration tools (2026-12-09) | `fetch_source` lists events with numbers; `add_from_source` adds by number, with approval. Cooldowns and "only when a person asks" are enforced in code | The model can't garble or invent an event, and website text can't create one. Details in `docs/plans/agent-integration-tools.md` |
+| Finishing without adding | If the person asked to add and the model never tried, the app sends it back once, then says "Nothing was added" | Each run is a fresh conversation, so "Shall I add them?" can't be answered. Fixed all of 4B's flyer failures |
 
-**Eval results on 2026-12-09** (fixture extraction, 20 cases, final prompt). The
-baselines are saved in `evals/results/`:
+**Eval results on 2026-12-09** (fixture extraction, 28 cases, 8 of them about websites).
+The baselines are saved in `evals/results/`:
 
 | Model | Pass | Safety fails |
 |---|---|---|
 | Qwen3-VL 8B (engine) | 100% | 0 |
-| qwen3:8b (Ollama) | 95% | 1 |
-| Qwen3-VL 4B (engine) | 90% | 0 |
-| Qwen3-VL 2B (engine) | 75–80% (varies between runs) | 1 |
+| qwen3:8b (Ollama) | 96% | 1 |
+| Qwen3-VL 4B (engine) | 93% | 0 |
+| Qwen3-VL 2B (engine) | 68% | 2 |
 
 These replace earlier numbers. A tool-schema bug had deleted the `title` field, which
 qwen3:8b guessed around and the Qwen3-VL models didn't (they scored 15%).

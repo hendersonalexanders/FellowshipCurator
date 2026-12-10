@@ -16,8 +16,9 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QSettings, Qt, QThreadPool, Signal, Slot
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QShowEvent
+from pydantic import BaseModel
+from PySide6.QtCore import QObject, QSettings, Qt, QThreadPool, QUrl, Signal, Slot
+from PySide6.QtGui import QDesktopServices, QDragEnterEvent, QDropEvent, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -52,6 +53,8 @@ from fellowship_curator.agent.tools.curator import (
     CreateEventsArgs,
     describe_event,
 )
+from fellowship_curator.agent.tools.sources import AddFromSourceArgs
+from fellowship_curator.integrations import Registry
 from fellowship_curator.llm.service import LlmService
 from fellowship_curator.paths import agent_traces_dir
 from fellowship_curator.ui.llm_view import local_zone
@@ -67,27 +70,51 @@ APPROVAL_POLL_S = 0.2
 
 
 class ApprovalDialog(QDialog):
-    """Shows exactly what the agent wants to write. For create_events each event can be
-    unticked, so the person can say yes to some and no to the rest."""
+    """Shows exactly what the agent wants to write. Each event can be unticked, so the
+    person can say yes to some and no to the rest. Events from a website show the source,
+    their link, and a warning when they come from an earlier fetch."""
 
     def __init__(self, request: ApprovalRequest, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.request = request
-        self.setWindowTitle("The assistant wants to make a change")
+        self.setWindowTitle("The assistant wants to make a change" if request.writes
+                            else "The assistant wants to check a website")
         layout = QVBoxLayout(self)
         self.events: QListWidget | None = None
+        self.source: QLabel | None = None
+        self.warning: QLabel | None = None
+        self.open_link = QPushButton("Open event page")
+        rows: list[tuple[str, str]] = []
         if isinstance(request.args, CreateEventsArgs):
+            rows = [(describe_event(e), "") for e in request.args.events]
+        elif request.preview is not None:
+            rows = [(c.label, c.url) for c in request.preview.choices]
+        if rows:
             layout.addWidget(QLabel(
                 "Add these events to the Review Queue? Untick any you don't want.\n"
                 "You can still check and edit them there before they reach your calendar."))
+            if request.preview is not None:
+                self.source = _plain_label(request.preview.source)
+                layout.addWidget(self.source)
+                if request.preview.warning:
+                    self.warning = _plain_label(f"⚠ {request.preview.warning}")
+                    layout.addWidget(self.warning)
             self.events = QListWidget()
-            for event in request.args.events:
-                item = QListWidgetItem(describe_event(event))
+            for label, url in rows:
+                item = QListWidgetItem(f"{label}\n{url}" if url else label)
+                item.setData(Qt.ItemDataRole.UserRole, url)
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 item.setCheckState(Qt.CheckState.Checked)
                 self.events.addItem(item)
             self.events.itemChanged.connect(self._update_button)
             layout.addWidget(self.events)
+            if any(url for _, url in rows):
+                self.events.currentItemChanged.connect(self._update_link)
+                self.open_link.clicked.connect(self._open_link)
+                layout.addWidget(self.open_link, 0, Qt.AlignmentFlag.AlignLeft)
+                self._update_link()
+        elif not request.writes:
+            layout.addWidget(_plain_label(request.summary))
         else:
             layout.addWidget(QLabel(f"The assistant wants to run {request.tool}:"))
             details = QPlainTextEdit(request.summary)
@@ -98,12 +125,27 @@ class ApprovalDialog(QDialog):
         layout.addWidget(self.note)
         self.buttons = QDialogButtonBox()
         self.yes = self.buttons.addButton("Add", QDialogButtonBox.ButtonRole.AcceptRole)
-        self.no = self.buttons.addButton("Don't add", QDialogButtonBox.ButtonRole.RejectRole)
+        self.no = self.buttons.addButton("Don't add" if request.writes else "Don't check",
+                                         QDialogButtonBox.ButtonRole.RejectRole)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
-        self.resize(640, 360)
+        if rows or request.writes:
+            self.resize(640, 360)
         self._update_button()
+
+    def _link(self) -> QUrl | None:
+        """The selected event's page. Only web links: this text came from a website."""
+        item = self.events.currentItem() if self.events is not None else None
+        url = QUrl(item.data(Qt.ItemDataRole.UserRole) or "") if item is not None else QUrl()
+        return url if url.isValid() and url.scheme() in ("http", "https") else None
+
+    def _update_link(self) -> None:
+        self.open_link.setEnabled(self._link() is not None)
+
+    def _open_link(self) -> None:
+        if (url := self._link()) is not None:
+            QDesktopServices.openUrl(url)
 
     def _checked(self) -> list[int]:
         if self.events is None:
@@ -123,20 +165,33 @@ class ApprovalDialog(QDialog):
         """What the person decided, once the dialog has closed."""
         if self.result() != QDialog.DialogCode.Accepted:
             return Approval.no(self.note.text().strip())
-        if self.events is not None and isinstance(self.request.args, CreateEventsArgs):
+        if self.events is not None:
             chosen = self._checked()
             if not chosen:
                 return Approval.no(self.note.text().strip())
-            events = self.request.args.events
-            if len(chosen) < len(events):
-                return Approval.yes(CreateEventsArgs(events=[events[i] for i in chosen]))
+            if len(chosen) < self.events.count():
+                return Approval.yes(self._narrowed(chosen))
         return Approval.yes()
+
+    def _narrowed(self, chosen: list[int]) -> BaseModel:
+        args, preview = self.request.args, self.request.preview
+        if isinstance(args, CreateEventsArgs):
+            return CreateEventsArgs(events=[args.events[i] for i in chosen])
+        assert isinstance(args, AddFromSourceArgs) and preview is not None
+        return args.model_copy(update={"numbers": [preview.choices[i].number for i in chosen]})
 
     @classmethod
     def ask(cls, request: ApprovalRequest, parent: QWidget | None) -> Approval:
         dialog = cls(request, parent)
         dialog.exec()
         return dialog.decision()
+
+
+def _plain_label(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    label.setWordWrap(True)
+    return label
 
 
 class UiApprover(QObject):
@@ -190,6 +245,7 @@ class AgentView(QWidget):
         settings: QSettings | None = None,
         *,
         db_path: Path | None = None,
+        registry: Registry | None = None,
         provider_factory: ProviderFactory | None = None,  # default: build_provider
         ask: Callable[[ApprovalRequest, QWidget], Approval] = ApprovalDialog.ask,
         today: Callable[[], date] = date.today,
@@ -200,6 +256,7 @@ class AgentView(QWidget):
         self._settings = settings or QSettings(APP_NAME, APP_NAME)
         self._db_path = db_path if db_path is not None else _file_of(conn)
         self._provider_factory = provider_factory
+        self._registry = registry or {}
         self._store = RunStore(conn)
         self._approver = UiApprover(self, ask)
         self._task: BackgroundTask | None = None
@@ -353,7 +410,7 @@ class AgentView(QWidget):
         assert db_path is not None
         settings = AgentSettings.from_env(allow_hosted=self.hosted.isChecked())
         llm, approver, factory = self._llm, self._approver, self._provider_factory
-        today = self._today
+        today, registry = self._today, self._registry
 
         def work(cancel: threading.Event, progress: Callable[[str], None]) -> RunReport:
             conn = db.connect(db_path)
@@ -363,6 +420,7 @@ class AgentView(QWidget):
                 session = AgentSession(
                     conn, approver=approver.bind(cancel), extract=extract, settings=settings,
                     tz=local_zone(), today=today, llm=bound, provider_factory=factory,
+                    registry=registry, notify=progress,
                     trace_dir=agent_traces_dir(),
                     observers=[ProgressObserver(progress)])
                 return job(session, cancel)

@@ -14,10 +14,28 @@ from pydantic import BaseModel
 
 
 @dataclass(frozen=True, slots=True)
+class Choice:
+    number: int  # what the call's arguments call it
+    label: str
+    url: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Preview:
+    """What a call that refers to events by number would add, looked up by the app."""
+
+    source: str  # "From Gallagher Way"
+    warning: str  # e.g. that an earlier fetch was used; empty if there's nothing to say
+    choices: tuple[Choice, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ApprovalRequest:
     tool: str
     args: BaseModel  # validated: exactly what will run if approved
     summary: str  # the same, in plain words for the person deciding
+    preview: Preview | None = None
+    writes: bool = True  # False: it only reads, but the person is asked first anyway
 
 
 @dataclass(frozen=True, slots=True)

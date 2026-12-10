@@ -86,8 +86,10 @@ def dispatch(
         args = check.args
 
     approved: bool | None = None
-    if tool.writes:
-        decision = approver(ApprovalRequest(tool.name, args, tool.summary(args)))
+    if tool.needs_approval(args):
+        decision = approver(ApprovalRequest(
+            tool.name, args, tool.summary(args),
+            tool.preview(args) if tool.preview is not None else None, tool.writes))
         approved = decision.approved
         if not decision.approved:
             why = f" They said: {decision.note}" if decision.note else ""

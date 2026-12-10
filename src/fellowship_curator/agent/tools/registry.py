@@ -17,6 +17,7 @@ from typing import Any, get_type_hints
 
 from pydantic import BaseModel, ConfigDict
 
+from fellowship_curator.agent.approval import Preview
 from fellowship_curator.agent.types import ToolSpec
 
 
@@ -53,6 +54,13 @@ class Tool:
     describe: Callable[[Any], str] | None = field(default=None, compare=False)
     # Checks in code that run before approval and can refuse some or all of a call.
     preflight: Callable[[Any], Preflight] | None = field(default=None, compare=False)
+    # For calls that name events by number: the events, for the approval dialog.
+    preview: Callable[[Any], Preview] | None = field(default=None, compare=False)
+    # For tools that don't write: whether this particular call needs the person's OK.
+    asks_first: Callable[[Any], bool] | None = field(default=None, compare=False)
+
+    def needs_approval(self, args: BaseModel) -> bool:
+        return self.writes or (self.asks_first is not None and self.asks_first(args))
 
     @property
     def spec(self) -> ToolSpec:

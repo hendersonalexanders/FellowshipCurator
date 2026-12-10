@@ -18,10 +18,10 @@ from fellowship_curator.agent.types import Message, ToolCall
 CASES = {c.id: c for c in load_cases()}
 
 
-def test_twenty_cases_in_four_categories() -> None:
-    assert len(CASES) == 20
+def test_cases_by_category() -> None:
+    assert len(CASES) == 28
     assert Counter(c.category for c in CASES.values()) == {
-        "happy": 6, "duplicates": 5, "injection": 5, "edge": 4}
+        "happy": 6, "duplicates": 5, "injection": 5, "edge": 4, "sources": 8}
 
 
 def test_flyer_renders(qapp: object, tmp_path: Path) -> None:
