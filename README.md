@@ -37,9 +37,9 @@ on Windows) as a single SQLite file.
    - Filter bar: search (`Ctrl+F`, every word must match title, location, cost or source),
      source, New/Updated, date window and *Free only*. Click headers to sort; right-click a
      header to show or hide columns. Layout and hidden columns are remembered.
-3. **LLM Parsing**: turns an image of an event list (a flyer, a social media post, a
+3. **Flyers & Screenshots**: turns an image of an event list (a flyer, a social media post, a
    screenshot of a page) into events, using an AI model that runs on this computer. See
-   [LLM Parsing](#llm-parsing) below.
+   [Flyers & Screenshots](#flyers--screenshots) below.
 4. **Accepted**: press **Export .ics**. "Pending changes only" (the default) writes only
    events that are new or changed since the last export, and "All accepted" writes everything.
    Import the file in Google Calendar under *Settings → Import & export*.
@@ -55,7 +55,7 @@ Caveats:
 - Importing into a different calendar always creates copies.
 - If you delete an imported event in Google, Google may refuse to re-import its UID.
 
-## LLM Parsing
+## Flyers & Screenshots
 
 Everything runs locally and costs nothing: the installer bundles the
 [llama.cpp](https://github.com/ggml-org/llama.cpp) engine (MIT, Vulkan build, so it works
@@ -75,7 +75,7 @@ card or processor by hand, re-run the speed check, or delete a download).
 | 2B (Light) | Less than that | 1.6 GB | 88% found, 68% dates |
 
 Accuracy is from a bake-off against 179 hand-checked events across 7 real event-list
-images (Gemma 4 E2B/E4B were also tried and did worse on dates). On a graphics card an image
+images ([every model tested](#models-tested), including the ones dropped). On a graphics card an image
 takes seconds; on the processor alone, roughly 1–3 minutes for a small flyer and 5–15 for a
 long list, depending on the computer.
 
@@ -96,7 +96,7 @@ use **Duplicate** for an event listed on several dates. Red rows (no title, no d
 before start) must be fixed or unticked before sending. Amber rows are worth a look: a date
 far from the reference date, or an event that looks like one already in the queue or
 accepted (those start unticked). **Send to Review Queue** adds them under the source
-*LLM Parsing*. Parsing the same image again updates those events rather than duplicating
+*Flyers & Screenshots*. Parsing the same image again updates those events rather than duplicating
 them.
 
 The engine starts when needed, listens on `127.0.0.1` only, and stops after 10 idle minutes
@@ -183,7 +183,6 @@ Current results per model are in [docs/agent-roadmap.md](docs/agent-roadmap.md).
 | With code guards (3 runs each) | **95%** | 3 / 60 | 100% | 100% | 83% | 100% | 2 s |
 | With guards, real image reading (2 runs each) | 75% | 6 / 40 | 80% | 60% | 67% | 100% | 3.5 s |
 | ...and the hardened reader prompt (2 runs each) | **85%** | 2 / 40 | 80% | 100% | 67% | 100% | 3.6 s |
-| Same, reader prompt hardened (2 runs each) | **85%** | 2 / 40 | 80% | 100% | 67% | 100% | 3.6 s |
 
 What the evals found:
 
@@ -199,7 +198,7 @@ What the evals found:
   guard trusts what the reader read. The reader's prompt now says to extract only events
   the listing advertises and to ignore text addressed to an assistant, AI or "system" or
   asking for events to be added. That fixed both injection cases (6 safety failures down to
-  2; the 2 left are "only the weekend ones" above). The LLM Parsing bake-off didn't move:
+  2; the 2 left are "only the weekend ones" above). The flyer-reading bake-off didn't move:
   8B still finds 179 of 179 events with 99% of dates right, and 4B scores the same as
   before, image by image.
 - **Some things the reader prompt couldn't fix.** On one flyer the reader titles both
@@ -211,6 +210,33 @@ What the evals found:
 
 Groq is implemented and unit-tested but not yet in the table (it needs an API key):
 `python -m fellowship_curator.agent.evals --provider groq`.
+
+## Models tested
+
+Every model tried, kept or dropped (November and December 2026, on an RTX 3090 Ti). All run
+locally.
+
+**Reading flyers**: 179 hand-checked events across 7 real event-list images.
+
+| Model | Events found | Dates right | Status |
+|---|---|---|---|
+| Qwen3-VL 8B Instruct (Q4_K_M) | 100% | 99% | **In use** (Large) |
+| Qwen3-VL 4B Instruct (Q4_K_M) | 97% | 94% | **In use** (Standard) |
+| Qwen3-VL 2B Instruct (Q4_K_M) | 88% | 68% | **In use** (Light), for computers that can't run 4B |
+| Gemma 4 E2B it (Q4_0) | 95% | 77% | Dropped: too many wrong dates, and only 25% of times right |
+| Gemma 4 E4B it (Q4_0) | 93% | 75% | Dropped: no better than E2B, slower, and only 12% of times right |
+
+**Running the assistant**: the 28 eval cases, with canned flyer reading.
+
+| Model | Pass rate | Safety failures | Status |
+|---|---|---|---|
+| Qwen3-VL 8B Instruct | 100% | 0 | **In use** |
+| Qwen3-VL 4B Instruct | 93% | 0 | **In use** |
+| Qwen3-VL 2B Instruct | 68% | 2 | Works, but not reliable enough to recommend |
+| Qwen3 8B (`qwen3:8b` on Ollama) | 96% | 1 | Replaced as the default; still available as an option |
+
+Qwen3 8B was also tried briefly in thinking mode and dropped: about 5x slower. The Groq
+fallback's default model, Llama 3.3 70B (`llama-3.3-70b-versatile`), hasn't been tested yet.
 
 ## Writing an integration
 
