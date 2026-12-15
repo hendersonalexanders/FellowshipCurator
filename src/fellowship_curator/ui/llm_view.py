@@ -88,7 +88,7 @@ from fellowship_curator.ui.workers import BackgroundTask
 log = logging.getLogger(__name__)
 
 SOURCE_ID = "llm-parsing"
-SOURCE_NAME = "LLM Parsing"
+SOURCE_NAME = "Flyers & Screenshots"  # what the person sees; the id stays the same
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
 _FALLBACK_TZ = "America/Chicago"
 BATCH_CONFIRM_AT = 10  # parsing more images than this at once asks first
@@ -616,7 +616,7 @@ class ParsePage(QWidget):
             self.status_message.emit("Open, paste or drop an image first.")
             return
         if reason := self._service.unavailable_reason():
-            QMessageBox.information(self, "LLM Parsing", reason)
+            QMessageBox.information(self, SOURCE_NAME, reason)
             return
         if len(todo) > BATCH_CONFIRM_AT and not self._confirm_batch(len(todo)):
             return
@@ -892,14 +892,7 @@ class ParsePage(QWidget):
     # ---- state --------------------------------------------------------------------------
 
     def refresh_model_label(self) -> None:
-        settings = self._service.settings()
-        spec = settings.model
-        if spec and self._service.ready:
-            where = settings.device_name or ("processor" if settings.device == "none"
-                                             else settings.device)
-            self.model_label.setText(f"{spec.display_name} on {where}")
-        else:
-            self.model_label.setText("No model set up")
+        self.model_label.setText(self._service.model_summary() or "No model set up")
 
     def _update_buttons(self) -> None:
         busy = self.is_busy()

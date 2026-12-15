@@ -33,6 +33,7 @@ from fellowship_curator.models import (
     EventVersion,
     QueueItem,
     ScrapedEvent,
+    SourceFetch,
 )
 
 # Fixed forever: changing it would change every UID and break in-place calendar updates.
@@ -81,6 +82,10 @@ class IntegrationState:
 class Repository:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
+
+    @property
+    def connection(self) -> sqlite3.Connection:
+        return self._conn
 
     # ---- ingest -------------------------------------------------------------------------
 
@@ -320,6 +325,65 @@ class Repository:
                 " last_result = excluded.last_result",
                 (integration_id, int(enabled), _ts(ran_at), result),
             )
+
+    # ---- saved fetches ------------------------------------------------------------------
+
+    def save_fetch(
+        self, source_id: str, events: Sequence[ScrapedEvent], now: datetime
+    ) -> SourceFetch:
+        """Keep what an integration returned. Older fetches of the source are dropped,
+        except ones an unfinished agent run still refers to."""
+        stored = [{"event": e.to_payload(), "raw": dict(e.raw)} for e in events]
+        with self._conn:
+            cur = self._conn.execute(
+                "INSERT INTO source_fetches (source_id, fetched_at, events_json)"
+                " VALUES (?, ?, ?)",
+                (source_id, _ts(now), json.dumps(stored, default=str)),
+            )
+            assert cur.lastrowid is not None
+            self._conn.execute(
+                "DELETE FROM source_fetches WHERE source_id = ? AND id <> ? AND id NOT IN"
+                " (SELECT f.fetch_id FROM agent_run_fetches f JOIN agent_runs r"
+                "  ON r.id = f.run_id WHERE r.status IN"
+                "  ('running', 'awaiting_approval', 'interrupted'))",
+                (source_id, cur.lastrowid),
+            )
+        return SourceFetch(cur.lastrowid, source_id, now, tuple(events))
+
+    def latest_fetch(self, source_id: str) -> SourceFetch | None:
+        row = self._conn.execute(
+            "SELECT * FROM source_fetches WHERE source_id = ? ORDER BY id DESC LIMIT 1",
+            (source_id,),
+        ).fetchone()
+        return _fetch_from_row(row) if row else None
+
+    def use_fetch(self, run_id: str, fetch: SourceFetch, reused: bool) -> None:
+        """Remember that an agent run's event numbers for this source refer to `fetch`."""
+        with self._conn:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO agent_run_fetches (run_id, source_id, fetch_id, reused)"
+                " VALUES (?, ?, ?, ?)",
+                (run_id, fetch.source_id, fetch.id, int(reused)),
+            )
+
+    def fetch_used(self, run_id: str, source_id: str) -> tuple[SourceFetch, bool] | None:
+        """The fetch an agent run is using for a source, and whether it was an old one."""
+        row = self._conn.execute(
+            "SELECT s.*, f.reused FROM agent_run_fetches f JOIN source_fetches s"
+            " ON s.id = f.fetch_id WHERE f.run_id = ? AND f.source_id = ?",
+            (run_id, source_id),
+        ).fetchone()
+        return (_fetch_from_row(row), bool(row["reused"])) if row else None
+
+
+def _fetch_from_row(row: sqlite3.Row) -> SourceFetch:
+    return SourceFetch(
+        id=row["id"],
+        source_id=row["source_id"],
+        fetched_at=datetime.fromisoformat(row["fetched_at"]),
+        events=tuple(ScrapedEvent.from_payload(item["event"], item["raw"])
+                     for item in json.loads(row["events_json"])),
+    )
 
 
 def _version_from_row(row: sqlite3.Row) -> EventVersion:

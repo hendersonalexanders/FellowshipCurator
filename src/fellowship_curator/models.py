@@ -119,6 +119,16 @@ def _decode_when(encoded: Mapping[str, Any]) -> date | datetime:
 
 
 @dataclass(frozen=True, slots=True)
+class SourceFetch:
+    """Everything one run of an integration returned, in order."""
+
+    id: int
+    source_id: str
+    fetched_at: datetime
+    events: tuple[ScrapedEvent, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class EventRecord:
     """A logical event, stable across re-scrapes (identified by source + external id)."""
 

@@ -294,9 +294,9 @@ class SetupPage(QWidget):
         self._radios: dict[str, QRadioButton] = {}
         self.cards: dict[str, _ModelCard] = {}
 
-        title = QLabel("<h2>Set up LLM Parsing</h2>")
+        title = QLabel("<h2>Set up image reading</h2>")
         intro = QLabel(
-            "LLM Parsing reads event lists from images and screenshots using an AI model that "
+            "This tab reads event lists from flyers and screenshots using an AI model that "
             "runs entirely on this computer: free, private, and offline once downloaded. "
             "Pick a model; it downloads once and is kept for later."
         )
@@ -534,7 +534,7 @@ class SetupPage(QWidget):
             settings.device_name = self._device_name(settings.device)
             settings.seconds_per_event = settings.image_seconds = None  # measure again
             self._service.save_settings(settings)
-            self.status_message.emit(f"LLM parsing will run on {settings.device_name}.")
+            self.status_message.emit(f"Image reading will run on {settings.device_name}.")
             self._refresh_models()
             self._update_buttons()
 

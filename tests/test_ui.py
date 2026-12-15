@@ -38,7 +38,7 @@ def test_run_review_export(
 ) -> None:
     _run_sample(qtbot, window)
     assert window.queue_view.count() == 3
-    assert window.tabs.tabText(0) == "Review Queue (3)"
+    assert window.tabs.tabText(window.tabs.indexOf(window.queue_view)) == "Review Queue (3)"
 
     window.queue_view.table.selectRow(0)
     window.queue_view.accept_btn.click()

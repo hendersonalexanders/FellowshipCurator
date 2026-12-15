@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 
 from fellowship_curator.integrations import Registry
 from fellowship_curator.integrations.base import Integration, RunContext
-from fellowship_curator.models import ScrapedEvent
+from fellowship_curator.models import ScrapedEvent, SourceFetch
 from fellowship_curator.repository import IngestStats, IntegrationState, Repository
 
 
@@ -64,8 +64,17 @@ class RunService:
     def complete(self, integration_id: str, events: list[ScrapedEvent]) -> IngestStats:
         now = self._clock()
         stats = self._repo.ingest(integration_id, events, now)
+        self._repo.save_fetch(integration_id, events, now)
         self._record(integration_id, now, f"OK: {stats}")
         return stats
+
+    def record_fetch(self, integration_id: str, events: list[ScrapedEvent]) -> SourceFetch:
+        """A fetch for the assistant: it counts toward the cooldown and is saved, but adds
+        nothing to the Review Queue. The person picks what to add."""
+        now = self._clock()
+        fetch = self._repo.save_fetch(integration_id, events, now)
+        self._record(integration_id, now, f"OK: {len(events)} fetched for the assistant")
+        return fetch
 
     def fail(self, integration_id: str, error: str) -> None:
         # A failed run still counts toward the cooldown: the site was contacted either way.

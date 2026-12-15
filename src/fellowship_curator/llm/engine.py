@@ -2,7 +2,7 @@
 
 The engine is started on demand, listens on 127.0.0.1 only, and is stopped after a few
 idle minutes so the model's memory (several GB) is given back. Requests are serialized:
-the UI tab and integrations share one engine. On Windows the process is put in a job
+the UI tab, integrations and the agent share one engine. On Windows the process is put in a job
 object that kills it if the app exits or crashes, so it can never be left running.
 """
 
@@ -16,7 +16,8 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -45,6 +46,15 @@ class EngineError(Exception):
 
 class OutOfMemory(EngineError):
     pass
+
+
+class EngineRefused(EngineError):
+    """The engine answered with an error status, e.g. 400 for a prompt over its context."""
+
+    def __init__(self, status: int, detail: str) -> None:
+        super().__init__(f"The engine refused the request: {detail[:500]}")
+        self.status = status
+        self.detail = detail
 
 
 class Cancelled(Exception):
@@ -147,6 +157,26 @@ class Engine:
             finally:
                 self._set_idle_timer(self._idle_timeout)
 
+    def complete(
+        self,
+        config: EngineConfig,
+        body: dict[str, Any],
+        cancel: threading.Event,
+        on_loading: Callable[[], None] = lambda: None,
+    ) -> dict[str, Any]:
+        """Run one chat completion without streaming and return the engine's JSON reply.
+        The agent uses this: it needs the whole message, tool calls included, at once.
+        Shares the loaded model with parsing, so the two never hold two models at once."""
+        with self._request_lock:
+            self._set_idle_timer(None)
+            try:
+                if self.running_config != config:
+                    on_loading()
+                    self._start(config, cancel)
+                return self._post(dict(body, stream=False), cancel)
+            finally:
+                self._set_idle_timer(self._idle_timeout)
+
     def stop(self) -> None:
         """Stop the engine now, even mid-request (that request then fails or cancels)."""
         self._set_idle_timer(None)
@@ -227,26 +257,13 @@ class Engine:
         finish_reason = ""
         started = time.monotonic()
         proc = self._proc
-        # Nothing streams back while the model reads the image (up to minutes on a
-        # processor), so cancelling can't wait for the next line: a watcher closes the
-        # connection as soon as `cancel` is set, which also makes the engine stop.
-        client = httpx.Client(timeout=httpx.Timeout(None, connect=10))
-        finished = threading.Event()
-
-        def watch() -> None:
-            while not finished.is_set():
-                if cancel.wait(0.2):
-                    client.close()
-                    return
-
-        threading.Thread(target=watch, name="llm-cancel-watch", daemon=True).start()
         try:
-            with client.stream(
+            with _cancellable_client(cancel) as client, client.stream(
                 "POST", f"{self._url}/v1/chat/completions", json=body
             ) as response:
                 if response.status_code != 200:
                     response.read()
-                    raise EngineError(f"The engine refused the request: {response.text[:500]}")
+                    raise EngineRefused(response.status_code, response.text)
                 for line in response.iter_lines():
                     if cancel.is_set():
                         raise Cancelled
@@ -265,20 +282,36 @@ class Engine:
                         prompt_ms = timings.get("prompt_ms", prompt_ms)
                         output_ms = timings.get("predicted_ms", output_ms)
         except (httpx.HTTPError, RuntimeError) as exc:  # RuntimeError: the client was closed
-            if cancel.is_set():
-                raise Cancelled from exc
-            if proc is not None and proc.poll() is not None:
-                self._forget(proc)
-                raise self._failure("The engine stopped while reading.") from exc
-            raise EngineError(f"Lost the connection to the engine: {exc}") from exc
-        finally:
-            finished.set()
-            client.close()
+            raise self._lost(exc, cancel, proc) from exc
         if cancel.is_set():
             raise Cancelled
         return Generation("".join(parts), prompt_tokens, output_tokens,
                           time.monotonic() - started, prompt_ms / 1000, output_ms / 1000,
                           finish_reason)
+
+    def _post(self, body: dict[str, Any], cancel: threading.Event) -> dict[str, Any]:
+        proc = self._proc
+        try:
+            with _cancellable_client(cancel) as client:
+                response = client.post(f"{self._url}/v1/chat/completions", json=body)
+        except (httpx.HTTPError, RuntimeError) as exc:  # RuntimeError: the client was closed
+            raise self._lost(exc, cancel, proc) from exc
+        if cancel.is_set():
+            raise Cancelled
+        if response.status_code != 200:
+            raise EngineRefused(response.status_code, response.text)
+        reply: dict[str, Any] = response.json()
+        return reply
+
+    def _lost(self, exc: Exception, cancel: threading.Event,
+              proc: subprocess.Popen[bytes] | None) -> Exception:
+        """What a broken connection means: cancelled, the engine died, or neither."""
+        if cancel.is_set():
+            return Cancelled()
+        if proc is not None and proc.poll() is not None:
+            self._forget(proc)
+            return self._failure("The engine stopped while reading.")
+        return EngineError(f"Lost the connection to the engine: {exc}")
 
     # ---- idle shutdown ------------------------------------------------------------------
 
@@ -300,6 +333,28 @@ class Engine:
                 self.stop()
             finally:
                 self._request_lock.release()
+
+
+@contextmanager
+def _cancellable_client(cancel: threading.Event) -> Iterator[httpx.Client]:
+    """An HTTP client that is closed the moment `cancel` is set. Nothing comes back while
+    the model reads its input (up to minutes on a processor), so cancelling can't wait for
+    the next line or the reply: closing the connection also makes the engine stop."""
+    client = httpx.Client(timeout=httpx.Timeout(None, connect=10))
+    finished = threading.Event()
+
+    def watch() -> None:
+        while not finished.is_set():
+            if cancel.wait(0.2):
+                client.close()
+                return
+
+    threading.Thread(target=watch, name="llm-cancel-watch", daemon=True).start()
+    try:
+        yield client
+    finally:
+        finished.set()
+        client.close()
 
 
 def _free_port() -> int:

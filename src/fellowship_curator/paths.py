@@ -23,6 +23,13 @@ def log_path() -> Path:
     return path / "fellowship-curator.log"
 
 
+def agent_traces_dir() -> Path:
+    """One JSON trace per agent run (redacted, so it can be shared for debugging)."""
+    path = data_dir() / "agent-traces"
+    path.mkdir(exist_ok=True)
+    return path
+
+
 def default_export_dir() -> Path:
     return Path(user_documents_dir())
 

@@ -12,3 +12,8 @@ dist/
 .idea/
 .vscode/
 /engine/
+
+# agent evals: generated flyers and per-run results (baselines are kept)
+evals/flyers/
+evals/results/*
+!evals/results/baseline-*.json
